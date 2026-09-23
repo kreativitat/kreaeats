@@ -1,0 +1,402 @@
+<?php
+/* Copyright (C) 2026 Kreativität Works <mail@kreativitat.com>
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License,
+ * or (at your option) any later version.
+ */
+require_once __DIR__.'/kreaeatsreport.class.php';
+
+/** Transactional evidence allocations. Never writes native accounting or bank records. */
+class KreaEatsService
+{
+    private $db;
+    private $user;
+    private $entity;
+    private $uberField = null;
+
+    public function __construct($db, $user, $entity)
+    {
+        $this->db = $db;
+        $this->user = $user;
+        $this->entity = (int) $entity;
+        $this->permit('read');
+        foreach (array('sale', 'fee', 'bank') as $kind) {
+            $this->nativePermission($kind);
+        }
+    }
+
+    private function permit($right)
+    {
+        if ($this->entity < 1 || !empty($this->user->socid) || !$this->user->hasRight('kreaeats', $right)) {
+            throw new RuntimeException('KreaEatsForbidden');
+        }
+    }
+
+    private function q($sql)
+    {
+        $result = $this->db->query($sql);
+        if (!$result) {
+            dol_syslog('KreaEats database operation failed', LOG_ERR);
+            throw new RuntimeException('KreaEatsDatabaseError');
+        }
+        return $result;
+    }
+
+    private function str($value)
+    {
+        return "'".$this->db->escape((string) $value)."'";
+    }
+
+    private function rows($sql)
+    {
+        $result = $this->q($sql);
+        $rows = array();
+        while ($row = $this->db->fetch_array($result)) {
+            $rows[] = array_filter($row, 'is_string', ARRAY_FILTER_USE_KEY);
+        }
+        return $rows;
+    }
+
+    private function transaction($operation)
+    {
+        $this->db->begin();
+        try {
+            $result = $operation();
+            if ($this->db->commit() < 0) {
+                throw new RuntimeException('KreaEatsDatabaseError');
+            }
+            return $result;
+        } catch (Throwable $e) {
+            $this->db->rollback();
+            throw $e;
+        }
+    }
+
+    public function propertyOptions()
+    {
+        global $conf;
+        if (!isModEnabled('dolizsynch')) {
+            return array();
+        }
+        $store = (int) ($conf->global->ZS_API_STORE ?? 0);
+        if ($store <= 0) {
+            return array();
+        }
+        require_once DOL_DOCUMENT_ROOT.'/custom/dolizsynch/class/zsproductpropertyservice.class.php';
+        $service = new ZSProductPropertyService($this->db);
+        return array_filter($service->fetchDefinitionsForStore($store), static function ($property) {
+            return !empty($property['ativo']) && ($property['tipo_dados'] ?? '') === 'string';
+        });
+    }
+
+    public function saveUberProperty($id)
+    {
+        if (empty($this->user->admin) || $id < 0) {
+            throw new RuntimeException('KreaEatsForbidden');
+        }
+        if ($id > 0 && !isset($this->propertyOptions()[$id])) {
+            throw new RuntimeException('KreaEatsInvalidProperty');
+        }
+        require_once DOL_DOCUMENT_ROOT.'/core/lib/admin.lib.php';
+        if (dolibarr_set_const($this->db, 'KREAEATS_UBER_PROPERTY_ID', (string) (int) $id, 'chaine', 0, '', $this->entity) <= 0) {
+            throw new RuntimeException('KreaEatsDatabaseError');
+        }
+    }
+
+    public function stores()
+    {
+        return $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_store WHERE entity='.$this->entity.' ORDER BY label');
+    }
+
+    public function store($id, $lock = false)
+    {
+        $rows = $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_store WHERE entity='.$this->entity.' AND rowid='.(int) $id.($lock ? ' FOR UPDATE' : ''));
+        if (!$rows) {
+            throw new RuntimeException('KreaEatsNotFound');
+        }
+        return $rows[0];
+    }
+
+    /** Suppliers follow native third-party sharing; invoices and bank entries remain current-entity. */
+    public function supplierEntities()
+    {
+        return array_values(array_unique(array_filter(array_map('intval', explode(',', (string) getEntity('societe'))), static function ($id) { return $id > 0; })));
+    }
+
+    /** Account::fetch() does not expose entity in Dolibarr 24; validate ownership explicitly. */
+    public function receivingAccount($id)
+    {
+        $rows = $this->rows('SELECT rowid,entity,currency_code FROM '.MAIN_DB_PREFIX.'bank_account WHERE rowid='.(int) $id.' AND entity='.$this->entity." AND currency_code='EUR'");
+        if (!$rows) {
+            throw new RuntimeException('KreaEatsInvalidStore');
+        }
+        return $rows[0];
+    }
+
+    public function addStore($uuid, $label, $accountId, $supplierId)
+    {
+        global $conf;
+        if (empty($this->user->admin) || $conf->currency !== 'EUR' || !preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/D', $uuid) || !$label || strlen($label) > 128) {
+            throw new RuntimeException('KreaEatsInvalidStore');
+        }
+        require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
+        $this->receivingAccount($accountId);
+        $supplier = new Societe($this->db);
+        if ($supplier->fetch((int) $supplierId) <= 0 || !in_array((int) $supplier->entity, $this->supplierEntities(), true) || !$supplier->fournisseur) {
+            throw new RuntimeException('KreaEatsInvalidStore');
+        }
+        $this->q('INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_store (entity,store_uuid,label,fk_account,fk_supplier,currency_code) VALUES ('.$this->entity.','.$this->str($uuid).','.$this->str($label).','.(int) $accountId.','.(int) $supplierId.",'EUR')");
+    }
+
+    public function import($storeId, array $source, array $mapping)
+    {
+        $this->permit('import');
+        $store = $this->store($storeId);
+        $meta = $source['meta'];
+        if ((int) $meta['entity'] !== $this->entity || $meta['store_id'] !== $store['store_uuid'] || $meta['report_type'] !== 'PAYMENT_DETAILS_REPORT' || $meta['state'] !== 'complete' || !preg_match('/^[a-f0-9]{64}$/D', $source['hash'])) {
+            throw new RuntimeException('KreaEatsInvalidReport');
+        }
+        $start = KreaEatsReport::date($meta['start_date']);
+        $end = KreaEatsReport::date($meta['end_date']);
+        if ($start > $end) {
+            throw new RuntimeException('KreaEatsInvalidDate');
+        }
+        $groups = KreaEatsReport::normalize($source['columns'], $source['rows'], $mapping);
+        if (strlen(json_encode($groups, JSON_THROW_ON_ERROR)) > 12000000) {
+            throw new RuntimeException('KreaEatsInvalidReport');
+        }
+        return $this->transaction(function () use ($storeId, $source, $mapping, $meta, $start, $end, $groups) {
+            $this->store($storeId, true); // Serializes overlap checks and imports for this restaurant.
+            $existing = $this->rows('SELECT rowid,source_hash,mapping_json FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND report_id='.$this->str($meta['id']).' AND section_id='.$this->str($source['section']));
+            if ($existing) {
+                if ($existing[0]['source_hash'] !== $source['hash'] || json_decode($existing[0]['mapping_json'], true) !== $mapping) {
+                    throw new RuntimeException('KreaEatsReportChanged');
+                }
+                return (int) $existing[0]['rowid'];
+            }
+            $overlap = $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND fk_store='.(int) $storeId.' AND date_start<='.$this->str($end).' AND date_end>='.$this->str($start));
+            if ($overlap) {
+                throw new RuntimeException('KreaEatsOverlappingReport');
+            }
+            foreach ($groups as $group) {
+                if ($group['payout_ref'] !== '' && $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement WHERE entity='.$this->entity.' AND fk_store='.(int) $storeId.' AND payout_ref='.$this->str($group['payout_ref']))) {
+                    throw new RuntimeException('KreaEatsPayoutAlreadyImported');
+                }
+            }
+            $table = MAIN_DB_PREFIX.'kreaeats_batch';
+            $this->q('INSERT INTO '.$table.' (entity,fk_store,report_id,section_id,source_hash,date_start,date_end,mapping_json,fk_user_author,datec) VALUES ('.$this->entity.','.(int) $storeId.','.$this->str($meta['id']).','.$this->str($source['section']).','.$this->str($source['hash']).','.$this->str($start).','.$this->str($end).','.$this->str(json_encode($mapping, JSON_THROW_ON_ERROR)).','.(int) $this->user->id.',CURRENT_TIMESTAMP)');
+            $batch = (int) $this->db->last_insert_id($table);
+            foreach ($groups as $group) {
+                $this->q('INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_settlement (entity,fk_batch,fk_store,payout_ref,gross,fees,adjustments,net,evidence_json) VALUES ('.$this->entity.','.$batch.','.(int) $storeId.','.$this->str($group['payout_ref']).','.$group['gross'].','.$group['fees'].','.$group['adjustments'].','.$group['net'].','.$this->str(json_encode($group['rows'], JSON_THROW_ON_ERROR)).')');
+            }
+            return $batch;
+        });
+    }
+
+    public function settlements($storeId = 0, $offset = 0)
+    {
+        return $this->rows('SELECT s.rowid,s.payout_ref,s.gross,s.fees,s.adjustments,s.net,s.review_note,r.label,b.date_start,b.date_end FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.($storeId ? ' AND s.fk_store='.(int) $storeId : '').' ORDER BY s.rowid DESC'.$this->db->plimit(51, max(0, (int) $offset)));
+    }
+
+    public function settlement($id, $lock = false)
+    {
+        $rows = $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_settlement WHERE entity='.$this->entity.' AND rowid='.(int) $id.($lock ? ' FOR UPDATE' : ''));
+        if (!$rows) {
+            throw new RuntimeException('KreaEatsNotFound');
+        }
+        return $rows[0];
+    }
+
+    private function nativePermission($kind)
+    {
+        $allowed = ($kind === 'sale' && $this->user->hasRight('facture', 'lire')) || ($kind === 'fee' && $this->user->hasRight('fournisseur', 'facture', 'lire')) || ($kind === 'bank' && $this->user->hasRight('banque', 'lire'));
+        if (!$allowed) {
+            throw new RuntimeException('KreaEatsForbidden');
+        }
+    }
+
+    public function usesUberCodes()
+    {
+        if (!isModEnabled('dolizsynch') || getDolGlobalInt('KREAEATS_UBER_PROPERTY_ID') <= 0) {
+            return false;
+        }
+        if ($this->uberField === null) {
+            require_once DOL_DOCUMENT_ROOT.'/core/class/extrafields.class.php';
+            $fields = new ExtraFields($this->db);
+            if ($fields->fetch_name_optionals_label('facture') < 0) {
+                throw new RuntimeException('KreaEatsDatabaseError');
+            }
+            $this->uberField = isset($fields->attributes['facture']['type']['zs_sale_properties']);
+        }
+        return $this->uberField;
+    }
+
+    public function candidates($kind, array $store, $search = '', $targetId = 0, $lock = false)
+    {
+        global $conf;
+        $this->nativePermission($kind);
+        if ((int) $store['entity'] !== $this->entity || $conf->currency !== 'EUR') {
+            throw new RuntimeException('KreaEatsInvalidStore');
+        }
+        $where = '';
+        if ($kind === 'bank') {
+            $sql = 'SELECT t.rowid,t.label as ref,t.num_chq as external_ref,t.amount as amount,t.dateo as document_date,t.fk_account as owner FROM '.MAIN_DB_PREFIX.'bank t JOIN '.MAIN_DB_PREFIX.'bank_account a ON a.rowid=t.fk_account WHERE a.entity='.$this->entity.' AND a.currency_code='.$this->str($store['currency_code']).' AND a.rowid='.(int) $store['fk_account'].' AND t.amount>0';
+            if ($search !== '') {
+                $where = ' AND (t.label LIKE '.$this->str('%'.$search.'%').' OR t.num_chq LIKE '.$this->str('%'.$search.'%').')';
+            }
+        } else {
+            $table = $kind === 'sale' ? 'facture' : 'facture_fourn';
+            $external = $kind === 'sale' ? 'ref_client' : 'ref_supplier';
+            $uberField = $kind === 'sale' && $this->usesUberCodes();
+            $sql = 'SELECT t.rowid,t.ref,t.'.$external.' as external_ref,t.total_ttc as amount,t.datef as document_date,t.fk_soc as owner'.($uberField ? ',ef.zs_sale_properties as source_properties' : '').' FROM '.MAIN_DB_PREFIX.$table.' t'.($uberField ? ' LEFT JOIN '.MAIN_DB_PREFIX.'facture_extrafields ef ON ef.fk_object=t.rowid' : '').' WHERE t.entity='.$this->entity.' AND t.fk_statut IN (1,2) AND t.type=0 AND t.total_ttc>0 AND (t.multicurrency_code IS NULL OR t.multicurrency_code=\'\' OR t.multicurrency_code='.$this->str($store['currency_code']).')';
+            if ($kind === 'fee') {
+                $sql .= ' AND t.fk_soc='.(int) $store['fk_supplier'];
+            }
+            if ($search !== '') {
+                $where = ' AND (t.ref LIKE '.$this->str('%'.$search.'%').' OR t.'.$external.' LIKE '.$this->str('%'.$search.'%').($uberField ? ' OR ef.zs_sale_properties LIKE '.$this->str('%'.$search.'%') : '').')';
+            }
+            // Respect Dolibarr's salesperson third-party visibility for customer invoices.
+            if ($kind === 'sale' && !$this->user->hasRight('societe', 'client', 'voir')) {
+                $sql .= ' AND EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'societe_commerciaux sc WHERE sc.fk_soc=t.fk_soc AND sc.fk_user='.(int) $this->user->id.')';
+            }
+        }
+        if ($targetId) {
+            $where = ' AND t.rowid='.(int) $targetId;
+        }
+        $rows = $this->rows($sql.$where.' ORDER BY t.rowid DESC'.$this->db->plimit(50).($lock ? ' FOR UPDATE' : ''));
+        foreach ($rows as &$row) {
+            if (array_key_exists('source_properties', $row)) {
+                $row['uber_codes'] = KreaEatsReport::selectedCodes($row['source_properties'], getDolGlobalInt('KREAEATS_UBER_PROPERTY_ID'), (int) ($conf->global->ZS_API_STORE ?? 0));
+                unset($row['source_properties']);
+            }
+        }
+        unset($row);
+        return $rows;
+    }
+
+    public function links($id)
+    {
+        $this->settlement($id);
+        return $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' AND active=1 ORDER BY rowid');
+    }
+
+    public function summary(array $settlement)
+    {
+        $store = $this->store($settlement['fk_store']);
+        $allocated = array('sale' => 0, 'fee' => 0, 'bank' => 0);
+        $stale = false;
+        foreach ($this->links($settlement['rowid']) as $link) {
+            $allocated[$link['kind']] += (int) $link['amount'];
+            try {
+                $current = $this->candidates($link['kind'], $store, '', $link['fk_target']);
+                if (!$current || json_decode($link['snapshot_json'], true) !== $current[0]) {
+                    $stale = true;
+                }
+            } catch (RuntimeException $e) {
+                $stale = true;
+            }
+        }
+        return array('allocated' => $allocated, 'state' => KreaEatsReport::status($settlement, $allocated, $stale));
+    }
+
+    public function allocate($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow = 0, $requestKey = '')
+    {
+        $this->permit('reconcile');
+        if (!preg_match('/^[a-f0-9]{32}$/D', $requestKey) || !in_array($kind, array('sale', 'fee', 'bank'), true) || $amount <= 0 || strlen(trim($reason)) < 5 || strlen($reason) > 1000) {
+            throw new RuntimeException('KreaEatsInvalidAllocation');
+        }
+        return $this->transaction(function () use ($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow, $requestKey) {
+            $s = $this->settlement($id, true);
+            $existing = $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND request_key='.$this->str($requestKey).' FOR UPDATE');
+            if ($existing) {
+                $old = $existing[0];
+                if ((int) $old['fk_settlement'] !== (int) $id || $old['kind'] !== $kind || (int) $old['fk_target'] !== (int) $targetId || (int) $old['amount'] !== (int) $amount || (int) $old['source_row'] !== (int) $sourceRow || $old['reason'] !== $reason || (int) $old['fk_user_author'] !== (int) $this->user->id) {
+                    throw new RuntimeException('KreaEatsInvalidAllocation');
+                }
+                return; // Repeated submission never allocates again, even after an unlink.
+            }
+            $store = $this->store($s['fk_store']);
+            $targets = $this->candidates($kind, $store, '', $targetId, true);
+            if (!$targets) {
+                throw new RuntimeException('KreaEatsNotFound');
+            }
+            $target = $targets[0];
+            if (!hash_equals(hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), (string) $expectedHash)) {
+                throw new RuntimeException('KreaEatsTargetChanged');
+            }
+            if ($sourceRow) {
+                $evidence = json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
+                $source = null;
+                foreach ($evidence as $row) {
+                    if ((int) $row['source_row'] === (int) $sourceRow) {
+                        $source = $row;
+                    }
+                }
+                if ($kind !== 'sale' || !$source || $source['gross'] <= 0 || (!empty($target['uber_codes']) && !in_array($source['order_ref'], $target['uber_codes'], true))) {
+                    throw new RuntimeException('KreaEatsOrderMismatch');
+                }
+                $rowUsed = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' AND source_row='.(int) $sourceRow.' AND active=1 FOR UPDATE');
+                if ((int) $rowUsed[0]['amount'] + $amount > $source['gross']) {
+                    throw new RuntimeException('KreaEatsOverAllocated');
+                }
+            }
+            $capacity = KreaEatsReport::nativeCents($target['amount']);
+            $used = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_target='.(int) $targetId.' AND active=1 FOR UPDATE');
+            $allocated = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_settlement='.(int) $id.' AND active=1 FOR UPDATE');
+            $expected = $kind === 'sale' ? (int) $s['gross'] : ($kind === 'fee' ? -(int) $s['fees'] : (int) $s['net']);
+            if ($amount + (int) $used[0]['amount'] > $capacity || $amount + (int) $allocated[0]['amount'] > $expected) {
+                throw new RuntimeException('KreaEatsOverAllocated');
+            }
+            $this->q('INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_link (entity,fk_settlement,kind,source_row,request_key,fk_target,amount,snapshot_json,reason,fk_user_author,datec) VALUES ('.$this->entity.','.(int) $id.','.$this->str($kind).','.(int) $sourceRow.','.$this->str($requestKey).','.(int) $targetId.','.(int) $amount.','.$this->str(json_encode($target, JSON_THROW_ON_ERROR)).','.$this->str($reason).','.(int) $this->user->id.',CURRENT_TIMESTAMP)');
+            $this->audit($id, 'allocate', $kind.' #'.(int) $targetId.' source row '.(int) $sourceRow.' '.KreaEatsReport::money($amount).' EUR: '.$reason);
+        });
+    }
+
+    private function audit($id, $event, $detail)
+    {
+        $this->q('INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_audit (entity,fk_settlement,fk_user_author,event,detail,datec) VALUES ('.$this->entity.','.(int) $id.','.(int) $this->user->id.','.$this->str($event).','.$this->str($detail).',CURRENT_TIMESTAMP)');
+    }
+
+    public function review($id, $note)
+    {
+        $this->permit('reconcile');
+        if (strlen(trim($note)) < 5 || strlen($note) > 2000) {
+            throw new RuntimeException('KreaEatsInvalidAllocation');
+        }
+        $this->transaction(function () use ($id, $note) {
+            $this->settlement($id, true);
+            $this->q('UPDATE '.MAIN_DB_PREFIX.'kreaeats_settlement SET review_note='.$this->str($note).' WHERE rowid='.(int) $id.' AND entity='.$this->entity);
+            $this->audit($id, 'explanation', $note);
+        });
+    }
+
+    public function unlink($id, $linkId, $reason)
+    {
+        $this->permit('reconcile');
+        if (strlen(trim($reason)) < 5 || strlen($reason) > 1000) {
+            throw new RuntimeException('KreaEatsInvalidAllocation');
+        }
+        $this->transaction(function () use ($id, $linkId, $reason) {
+            $this->settlement($id, true);
+            $this->q('UPDATE '.MAIN_DB_PREFIX.'kreaeats_link SET active=0 WHERE rowid='.(int) $linkId.' AND fk_settlement='.(int) $id.' AND entity='.$this->entity.' AND active=1');
+            $this->audit($id, 'unlink', '#'.(int) $linkId.': '.$reason);
+        });
+    }
+
+    public function history($id)
+    {
+        $this->settlement($id);
+        return $this->rows('SELECT event,detail,datec,fk_user_author FROM '.MAIN_DB_PREFIX.'kreaeats_audit WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' ORDER BY rowid DESC'.$this->db->plimit(100));
+    }
+
+    public function provenance($id)
+    {
+        $s = $this->settlement($id);
+        $rows = $this->rows('SELECT report_id,section_id,source_hash,date_start,date_end,mapping_json,fk_user_author,datec FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND rowid='.(int) $s['fk_batch']);
+        if (!$rows) {
+            throw new RuntimeException('KreaEatsNotFound');
+        }
+        return $rows[0];
+    }
+}

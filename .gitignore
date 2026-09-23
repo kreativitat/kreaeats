@@ -1,0 +1,13 @@
+/AGENTS.md
+/ChangeLog.md
+.DS_Store
+.env
+.env.*
+!.env.example
+/secrets/
+
+/docs/implementation-*.md
+
+/.codex-deploy/
+
+/docs/production-*.md

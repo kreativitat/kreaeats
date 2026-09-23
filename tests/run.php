@@ -1,0 +1,185 @@
+<?php
+/* Copyright (C) 2026 Kreativität Works <mail@kreativitat.com>
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License,
+ * or (at your option) any later version.
+ */
+if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
+require_once dirname(__DIR__).'/class/kreaeatsreport.class.php';
+$checks = 0;
+function check($condition, $message) {
+    global $checks;
+    if (!$condition) { throw new RuntimeException('FAIL: '.$message); }
+    $checks++;
+}
+function rejects($call, $key) {
+    try { $call(); } catch (RuntimeException $e) { check($e->getMessage() === $key, 'Expected '.$key.', got '.$e->getMessage()); return; }
+    throw new RuntimeException('FAIL: Expected '.$key);
+}
+check(KreaEatsReport::cents('1234,56', ',') === 123456, 'Decimal comma');
+check(KreaEatsReport::cents('-0.01') === -1, 'Negative cent');
+check(KreaEatsReport::nativeCents('125.50000000') === 12550, 'Native precision');
+foreach (array('', '1,234.50', '1.999', 'NaN', '1e3', '0 EUR') as $bad) {
+    rejects(fn() => KreaEatsReport::cents($bad), 'KreaEatsInvalidAmount');
+}
+rejects(fn() => KreaEatsReport::date('2026-02-30'), 'KreaEatsInvalidDate');
+$columns = array('order','payout','sales','fees','adjustments','net');
+$mapping = array('order'=>'order','payout'=>'payout','gross'=>'sales','fees'=>'fees','adjustments'=>'adjustments','net'=>'net','decimal'=>'.','fee_sign'=>'signed');
+$rows = array(
+    array_combine($columns, array('order-1','PAY-ONE','100.00','-20.00','0.00','80.00')),
+    array_combine($columns, array('order-2','PAY-ONE','50.00','-10.00','0.00','40.00'))
+);
+$groups = KreaEatsReport::normalize($columns, $rows, $mapping);
+check($groups[0]['gross'] === 15000 && $groups[0]['net'] === 12000, 'Exact grouped totals');
+rejects(fn() => KreaEatsReport::normalize($columns, array($rows[0],$rows[0]), $mapping), 'KreaEatsDuplicateRow');
+$badmap = $mapping; $badmap['gross'] = 'net';
+rejects(fn() => KreaEatsReport::normalize($columns, $rows, $badmap), 'KreaEatsInvalidMapping');
+$s = $groups[0]; $s['review_note']='';
+$full = array('sale'=>15000,'fee'=>3000,'bank'=>12000);
+check(KreaEatsReport::status($s, $full) === 'matched', 'Complete settlement evidence');
+check(KreaEatsReport::status($s, $full, true) === 'stale', 'Changed source cannot remain matched');
+$pending = $s; $pending['payout_ref']='';
+check(KreaEatsReport::status($pending, $full) === 'pending', 'No payout reference is pending, not overdue');
+$s['adjustments']=100;
+check(KreaEatsReport::status($s, $full) === 'investigate', 'Unexplained arithmetic');
+$s['review_note']='Verified adjustment document';
+check(KreaEatsReport::status($s, $full) === 'explained', 'Explanation preserves difference status');
+check(KreaEatsReport::status($s, array('sale'=>0,'fee'=>0,'bank'=>0)) === 'investigate', 'Explanation cannot fill missing evidence');
+$refund=$rows[0]; $refund['sales']='-100.00'; $refund['fees']='20.00'; $refund['net']='-80.00';
+check(KreaEatsReport::normalize($columns,array($refund),$mapping)[0]['net'] === -8000, 'Refund signs retained');
+
+if (getenv('KREAEATS_TEST_LOCAL') !== '1') { echo "$checks unit checks passed. Database tests not requested.\n"; exit; }
+define('DOL_DOCUMENT_ROOT', '/var/www/html');
+require DOL_DOCUMENT_ROOT.'/conf/conf.php';
+if ($dolibarr_main_db_host !== 'database') { throw new RuntimeException('Local Docker database required'); }
+define('MAIN_DB_PREFIX', 'ke_test_'.bin2hex(random_bytes(4)).'_');
+function dol_syslog($message, $level=0, $ident=0) {}
+function dol_now() { return time(); }
+function dol_print_date($time,$format,$gm=false) { return date('Y-m-d H:i:s',$time); }
+set_exception_handler(function($e) { fwrite(STDERR, 'Test failure: '.$e->getMessage()."\n"); exit(1); });
+function getEntity($element) { return '43,42'; }
+function getDolGlobalInt($key) { global $conf; return (int) ($conf->global->$key ?? 0); }
+function isModEnabled($key) { global $sourceEnabled; return $sourceEnabled; }
+$sourceEnabled = true;
+$conf = (object) array('entity'=>42, 'global'=>(object) array('KREAEATS_UBER_PROPERTY_ID'=>74,'ZS_API_STORE'=>2), 'currency'=>'EUR', 'liste_limit'=>50, 'db'=>(object) array('character_set'=>'utf8mb4','dolibarr_main_db_collation'=>'utf8mb4_unicode_ci'));
+require DOL_DOCUMENT_ROOT.'/core/db/mysqli.class.php';
+$db = new DoliDBMysqli('mysqli',$dolibarr_main_db_host,$dolibarr_main_db_user,$dolibarr_main_db_pass,$dolibarr_main_db_name,3306);
+if (!$db->ok) { throw new RuntimeException('Local database connection failed'); }
+require_once dirname(__DIR__).'/class/kreaeatsservice.class.php';
+class TestUser {
+    public $id=901; public $socid=0; public $admin=1; public $denied=array();
+    public function hasRight(...$parts) { return !in_array(implode('.', $parts),$this->denied,true); }
+}
+function sql($query) {
+    global $db;
+    if (!$db->query($query)) { throw new RuntimeException('Test SQL failed: '.$db->lasterror); }
+}
+$created=array();
+$user=new TestUser();
+try {
+    $schema=preg_replace('/^--.*$/m','',file_get_contents(dirname(__DIR__).'/sql/llx_kreaeats.sql'));
+    foreach (array_filter(array_map('trim',explode(';',$schema))) as $query) {
+        $query=str_replace('llx_',MAIN_DB_PREFIX,$query);
+        preg_match('/CREATE TABLE IF NOT EXISTS ([a-z0-9_]+)/',$query,$match);
+        $created[]=$match[1]; sql($query); sql($query);
+    }
+    check(count($created)===5,'Migration idempotence');
+    foreach (array('facture','facture_fourn') as $table) {
+        $name=MAIN_DB_PREFIX.$table; $created[]=$name;
+        sql('CREATE TABLE '.$name.' (rowid int PRIMARY KEY,entity int,ref varchar(64),ref_client varchar(64),ref_supplier varchar(64),total_ttc decimal(24,8),datef date,fk_soc int,fk_statut int,type int,multicurrency_code varchar(3)) ENGINE=InnoDB');
+    }
+    $created[]=MAIN_DB_PREFIX.'bank_account'; sql('CREATE TABLE '.MAIN_DB_PREFIX.'bank_account (rowid int PRIMARY KEY,entity int,currency_code varchar(3)) ENGINE=InnoDB');
+    $created[]=MAIN_DB_PREFIX.'bank'; sql('CREATE TABLE '.MAIN_DB_PREFIX.'bank (rowid int PRIMARY KEY,label varchar(64),num_chq varchar(64),amount decimal(24,8),dateo date,fk_account int) ENGINE=InnoDB');
+    $created[]=MAIN_DB_PREFIX.'societe_commerciaux'; sql('CREATE TABLE '.MAIN_DB_PREFIX.'societe_commerciaux (fk_soc int,fk_user int) ENGINE=InnoDB');
+    // Real native metadata lookup against isolated copies of the table structures.
+    $created[]=MAIN_DB_PREFIX.'extrafields';
+    sql('CREATE TABLE '.MAIN_DB_PREFIX.'extrafields LIKE '.$dolibarr_main_db_prefix.'extrafields');
+    $created[]=MAIN_DB_PREFIX.'facture_extrafields';
+    sql('CREATE TABLE '.MAIN_DB_PREFIX.'facture_extrafields (rowid int AUTO_INCREMENT PRIMARY KEY,fk_object int UNIQUE) ENGINE=InnoDB');
+    require_once dirname(__DIR__,2).'/dolizsynch/class/zsinvoiceproperties.class.php';
+    ZSInvoiceProperties::ensureExtraFields($db);
+    ZSInvoiceProperties::ensureExtraFields($db);
+    check(true,'Native Uber extrafield compatibility and repeat migration');
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facture_extrafields (fk_object,zs_sale_properties) VALUES (11,'{\"store\":2,\"properties\":{\"74\":[\"order-1\"],\"88\":[\"other-platform\"]}}')");
+    $uuid='11111111-1111-4111-8111-111111111111';
+    sql("INSERT INTO ".MAIN_DB_PREFIX."kreaeats_store VALUES (1,42,'$uuid','Fixture restaurant',7,9,'EUR')");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."kreaeats_store VALUES (2,77,'22222222-2222-4222-8222-222222222222','Other entity restaurant',8,9,'EUR')");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."bank_account VALUES (7,42,'EUR'),(8,77,'EUR'),(9,42,'USD')");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facture VALUES (11,42,'SALE-1','order-1','',150,'2026-09-01',8,1,0,'EUR'),(12,77,'OTHER','','',150,'2026-09-01',8,1,0,'EUR'),(13,42,'DRAFT','','',150,'2026-09-01',8,0,0,'EUR'),(14,42,'FOREIGN','','',150,'2026-09-01',8,1,0,'USD')");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facture_fourn VALUES (21,42,'UBER-1','','FEE-1',30,'2026-09-01',9,1,0,'EUR'),(22,42,'WRONG-SUPPLIER','','FEE-2',30,'2026-09-01',99,1,0,'EUR')");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."bank VALUES (31,'Uber transfer','PAY-ONE',120,'2026-09-03',7),(32,'Other company','PAY-ONE',120,'2026-09-03',8)");
+    $user=new TestUser(); $service=new KreaEatsService($db,$user,42);
+    check($service->supplierEntities() === array(43,42), 'Native shared supplier entities are retained');
+    check((int)$service->receivingAccount(7)['entity']===42, 'Receiving account ownership loaded from bank table');
+    rejects(fn()=>$service->receivingAccount(8), 'KreaEatsInvalidStore');
+    rejects(fn()=>$service->receivingAccount(9), 'KreaEatsInvalidStore');
+    rejects(fn()=>$service->receivingAccount(999), 'KreaEatsInvalidStore');
+    $source=array('meta'=>array('entity'=>42,'id'=>'report-1','store_id'=>$uuid,'report_type'=>'PAYMENT_DETAILS_REPORT','state'=>'complete','start_date'=>'2026-09-01','end_date'=>'2026-09-07'),'section'=>'part-1','hash'=>str_repeat('a',64),'columns'=>$columns,'rows'=>$rows);
+    $batch=$service->import(1,$source,$mapping);
+    check($service->import(1,$source,$mapping)===$batch,'Identical import deduplicates');
+    check(count($service->settlements())===1,'One settlement');
+    $id=(int)$service->settlements()[0]['rowid'];
+    $other=new KreaEatsService($db,$user,77);
+    check(array_column($service->stores(), 'rowid') == array(1), 'Restaurant list restricted to entity 42');
+    check(array_column($other->stores(), 'rowid') == array(2), 'Restaurant list restricted to entity 77');
+    rejects(fn()=>$service->store(2), 'KreaEatsNotFound');
+    rejects(fn()=>$other->store(1), 'KreaEatsNotFound');
+    rejects(fn()=>$other->import(1,$source,$mapping), 'KreaEatsNotFound');
+    rejects(fn()=>$service->candidates('sale',$other->store(2)), 'KreaEatsInvalidStore');
+    check(count($other->settlements())===0,'Entity isolation list');
+    rejects(fn()=>$other->settlement($id),'KreaEatsNotFound');
+    $changed=$source; $changed['hash']=str_repeat('b',64);
+    rejects(fn()=>$service->import(1,$changed,$mapping),'KreaEatsReportChanged');
+    $overlap=$source; $overlap['meta']['id']='report-overlap';
+    rejects(fn()=>$service->import(1,$overlap,$mapping),'KreaEatsOverlappingReport');
+    $store=$service->store(1);
+    check(count($service->candidates('sale',$store))===1,'Only current entity, validated, EUR sales');
+    check($service->candidates('sale',$store)[0]['uber_codes']===array('order-1'),'Native extrafield discovery and code lookup');
+    $sourceEnabled=false;
+    check(!isset($service->candidates('sale',$store)[0]['uber_codes']),'Inactive DoliZSynch disables code matching');
+    $sourceEnabled=true; $conf->global->KREAEATS_UBER_PROPERTY_ID=0;
+    check(!isset($service->candidates('sale',$store)[0]['uber_codes']),'Unset property disables code matching');
+    $conf->global->KREAEATS_UBER_PROPERTY_ID=88;
+    check($service->candidates('sale',$store)[0]['uber_codes']===array('other-platform'),'Only selected property is used');
+    $conf->global->KREAEATS_UBER_PROPERTY_ID=74;
+    check(count($service->candidates('fee',$store))===1,'Configured Uber supplier only');
+    check(count($service->candidates('bank',$store))===1,'Bank inherits entity from account');
+    $nativeBefore=array();
+    foreach (array('facture','facture_fourn','bank') as $table) { $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.$table); $nativeBefore[$table]=array(); while($r=$db->fetch_array($q)) {$nativeBefore[$table][]=$r;} }
+    $hash=function($kind,$target)use($service,$store){return hash('sha256',json_encode($service->candidates($kind,$store,'',$target)[0],JSON_THROW_ON_ERROR));};
+    rejects(fn()=>$service->allocate($id,'sale',11,1,'Reviewed test','old',0,bin2hex(random_bytes(16))),'KreaEatsTargetChanged');
+    rejects(fn()=>$service->allocate($id,'sale',11,15001,'Reviewed test',$hash('sale',11),0,bin2hex(random_bytes(16))),'KreaEatsOverAllocated');
+    check(count($service->links($id))===0,'Rejected writes rolled back');
+    rejects(fn()=>$service->allocate($id,'sale',11,100,'Wrong order reference',$hash('sale',11),2,bin2hex(random_bytes(16))),'KreaEatsOrderMismatch');
+    $request=bin2hex(random_bytes(16));
+    $service->allocate($id,'sale',11,10000,'Exact order evidence',$hash('sale',11),1,$request);
+    $service->allocate($id,'sale',11,10000,'Exact order evidence',$hash('sale',11),1,$request);
+    check(count($service->links($id))===1,'Duplicate browser submission is idempotent');
+    rejects(fn()=>$service->allocate($id,'sale',11,9999,'Exact order evidence',$hash('sale',11),1,$request),'KreaEatsInvalidAllocation');
+    rejects(fn()=>$service->allocate($id,'sale',11,1,'Overallocate source order',$hash('sale',11),1,bin2hex(random_bytes(16))),'KreaEatsOverAllocated');
+    $service->allocate($id,'sale',11,5000,'Remaining POS evidence',$hash('sale',11),0,bin2hex(random_bytes(16)));
+    rejects(fn()=>$service->allocate($id,'sale',11,1,'Duplicate attempt',$hash('sale',11),0,bin2hex(random_bytes(16))),'KreaEatsOverAllocated');
+    $service->allocate($id,'fee',21,3000,'Supplier invoice confirmed',$hash('fee',21),0,bin2hex(random_bytes(16)));
+    $service->allocate($id,'bank',31,12000,'Payout reference confirmed',$hash('bank',31),0,bin2hex(random_bytes(16)));
+    check($service->summary($service->settlement($id))['state']==='matched','Complete reviewed settlement');
+    sql('UPDATE '.MAIN_DB_PREFIX.'facture SET total_ttc=149 WHERE rowid=11');
+    check($service->summary($service->settlement($id))['state']==='stale','Native amount change invalidates evidence');
+    sql('UPDATE '.MAIN_DB_PREFIX.'facture SET total_ttc=150 WHERE rowid=11');
+    $link=$service->links($id)[0];
+    $service->unlink($id,$link['rowid'],'Corrected allocation');
+    check($service->summary($service->settlement($id))['state']==='review','Unlink reopens evidence');
+    $service->review($id,'Reviewed supporting adjustment document');
+    check(count($service->history($id))===6,'Append-only event history');
+    $restricted=new TestUser(); $restricted->denied=array('kreaeats.reconcile');
+    $restrictedService=new KreaEatsService($db,$restricted,42);
+    rejects(fn()=>$restrictedService->allocate($id,'sale',11,1,'Denied operation',$hash('sale',11),0,bin2hex(random_bytes(16))),'KreaEatsForbidden');
+    $restricted->socid=8;
+    rejects(fn()=>new KreaEatsService($db,$restricted,42),'KreaEatsForbidden');
+    foreach ($nativeBefore as $table=>$expected) { $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.$table); $actual=array(); while($r=$db->fetch_array($q)){$actual[]=$r;} check($actual===$expected,'Native '.$table.' unchanged'); }
+    echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
+} finally {
+    $db->rollback();
+    foreach (array_reverse($created) as $table) { if (strpos($table,MAIN_DB_PREFIX)!==0) {throw new RuntimeException('Unsafe cleanup');} $db->query('DROP TABLE IF EXISTS '.$table); }
+    $db->close();
+}
