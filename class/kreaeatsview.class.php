@@ -14,6 +14,12 @@ class KreaEatsView
         return kreaeatsEscape(date('d/m/Y', strtotime($start)).' — '.date('d/m/Y', strtotime($end)));
     }
 
+    public static function movementPeriod(array $period)
+    {
+        return self::period($period['date_start'], $period['date_end'])
+            .($period['period_source'] === 'report' ? '<small class="ke-sub">'.kreaeatsText('KreaEatsReportPeriodFallback').'</small>' : '');
+    }
+
     public static function status($state)
     {
         $allowed = array('pending', 'review', 'investigate', 'matched', 'explained', 'stale', 'archived');

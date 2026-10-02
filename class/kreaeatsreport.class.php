@@ -9,6 +9,26 @@
 /** Strict, explicitly mapped payment-detail evidence. No country schema is assumed. */
 class KreaEatsReport
 {
+    /** Movement dates describe a payout; export dates only bound incomplete evidence. */
+    public static function movementPeriod(array $rows, $exportStart, $exportEnd)
+    {
+        $dates = array();
+        foreach ($rows as $row) {
+            $date = $row['order_date'] ?? '';
+            if (is_string($date) && preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D', $date, $parts)
+                && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+                $dates[] = $date;
+            }
+        }
+        $complete = count($dates) > 0 && count($dates) === count($rows);
+        if (!$complete) {
+            // Do not hide undated legacy movements behind an artificially narrow period.
+            $dates[] = self::date($exportStart);
+            $dates[] = self::date($exportEnd);
+        }
+        return array('date_start'=>min($dates), 'date_end'=>max($dates), 'period_source'=>$complete ? 'movements' : 'report');
+    }
+
     /** Select only explicitly configured textual evidence from the active source store. */
     public static function selectedCodes($json, $propertyId, $storeId)
     {

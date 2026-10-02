@@ -54,7 +54,7 @@ class KreaEatsWorkspace
                 $summary = $this->service->summary($s);
                 $evidence = json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
                 $dates = array_filter(array_column($evidence, 'payout_date'));
-                print '<tr><td><a class="ke-period-link" href="'.kreaeatsUrl(array('id'=>$s['rowid'])).'">'.KreaEatsView::period($row['date_start'], $row['date_end']).'</a><span class="ke-sub">'.kreaeatsEscape($row['label']).' · '.count($evidence).' '.kreaeatsText('KreaEatsReportLines').'</span></td><td class="ke-number"><strong>'.kreaeatsMoney($s['net']).'</strong><span class="ke-sub">'.($dates ? kreaeatsText('KreaEatsPayoutDate').' '.kreaeatsEscape(date('d/m/Y', strtotime(max($dates)))) : kreaeatsText('KreaEatsNotSettledYet')).'</span></td><td><div class="ke-checklist">';
+                print '<tr><td><a class="ke-period-link" href="'.kreaeatsUrl(array('id'=>$s['rowid'])).'">'.KreaEatsView::movementPeriod($row).'</a><span class="ke-sub">'.kreaeatsEscape($row['label']).' · '.count($evidence).' '.kreaeatsText('KreaEatsReportLines').'</span></td><td class="ke-number"><strong>'.kreaeatsMoney($s['net']).'</strong><span class="ke-sub">'.($dates ? kreaeatsText('KreaEatsPayoutDate').' '.kreaeatsEscape(date('d/m/Y', strtotime(max($dates)))) : kreaeatsText('KreaEatsNotSettledYet')).'</span></td><td><div class="ke-checklist">';
                 foreach (array('sale'=>(int) $s['gross'], 'fee'=>-(int) $s['fees'], 'bank'=>(int) $s['net']) as $kind=>$amount) {
                     $done = $amount === $summary['allocated'][$kind] && !in_array($summary['state'], array('stale','investigate'), true);
                     print '<span class="'.($done ? 'ke-good' : 'ke-muted').'">'.($done ? '&#10003; ' : '&#9675; ').kreaeatsText('KreaEatsShort'.ucfirst($kind)).'</span>';
@@ -83,9 +83,10 @@ class KreaEatsWorkspace
         $summary = $this->service->summary($s);
         $batch = $this->service->provenance($id);
         $rows = json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
+        $period = KreaEatsReport::movementPeriod($rows, $batch['date_start'], $batch['date_end']);
         $archived = (int) $batch['superseded_by'] > 0;
         $canEdit = !$archived && $this->user->hasRight('kreaeats', 'reconcile');
-        print '<a href="'.kreaeatsUrl().'">← '.kreaeatsText('KreaEatsAllSettlements').'</a><div class="ke-heading"><div><h2>'.KreaEatsView::period($batch['date_start'], $batch['date_end']).'</h2><p class="ke-muted">'.kreaeatsEscape($store['label']).' · '.count($rows).' '.kreaeatsText('KreaEatsReportLines').'</p></div>'.KreaEatsView::status($archived ? 'archived' : $summary['state']).'</div>';
+        print '<a href="'.kreaeatsUrl().'">← '.kreaeatsText('KreaEatsAllSettlements').'</a><div class="ke-heading"><div><h2>'.KreaEatsView::movementPeriod($period).'</h2><p class="ke-muted">'.kreaeatsEscape($store['label']).' · '.count($rows).' '.kreaeatsText('KreaEatsReportLines').'</p></div>'.KreaEatsView::status($archived ? 'archived' : $summary['state']).'</div>';
         if ($s['payout_ref'] === '') { print '<p class="ke-notice">'.kreaeatsText('KreaEatsPendingHelp').'</p>'; }
         $difference = (int) $s['gross'] + (int) $s['fees'] + (int) $s['adjustments'] - (int) $s['net'];
         print '<section class="ke-waterfall">';
@@ -107,7 +108,7 @@ class KreaEatsWorkspace
             print '<a class="ke-match-card'.($type === $kind ? ' is-selected' : '').'" href="'.kreaeatsUrl(array('id'=>$id, 'kind'=>$type)).'#matches"><span>'.kreaeatsText('KreaEatsMatch'.ucfirst($type)).'</span><strong>'.kreaeatsMoney($matched).' <small>/ '.kreaeatsMoney($expected).'</small></strong><div class="ke-meter"><span style="width:'.($expected > 0 ? min(100, max(0, (int) ($matched * 100 / $expected))) : 0).'%"></span></div><small>'.kreaeatsText($remaining ? 'KreaEatsRemaining' : 'KreaEatsComplete').($remaining ? ' '.kreaeatsMoney($remaining) : '').'</small></a>';
         }
         print '</section>';
-        if ($canEdit) { $this->matching($s, $store, $batch, $summary, $kind, $selected); }
+        if ($canEdit) { $this->matching($s, $store, $period, $summary, $kind, $selected); }
         $this->links($id, $store, $canEdit);
         $this->orders($s, $rows, $canEdit);
         $this->breakdown($rows);
@@ -118,7 +119,7 @@ class KreaEatsWorkspace
         print '</table><details><summary>'.kreaeatsText('KreaEatsProvenance').'</summary><pre>'.kreaeatsEscape(json_encode($batch, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)).'</pre></details></details></section>';
     }
 
-    private function matching(array $s, array $store, array $batch, array $summary, $kind, $selected)
+    private function matching(array $s, array $store, array $period, array $summary, $kind, $selected)
     {
         $id = (int) $s['rowid'];
         $sourceRow = $selected ? (int) $selected['source_row'] : 0;
@@ -134,8 +135,8 @@ class KreaEatsWorkspace
         if (!$remaining) { print '<p class="ke-good">'.kreaeatsText($expected >= 0 ? 'KreaEatsNothingToMatch' : 'KreaEatsRefundReview').'</p></section>'; return; }
         $search = substr(GETPOST('search', 'alphanohtml'), 0, 100);
         if ($selected && !$search && $this->service->usesUberCodes()) { $search = $selected['order_ref']; }
-        $from = GETPOST('from', 'alphanohtml') ?: $batch['date_start'];
-        $to = GETPOST('to', 'alphanohtml') ?: ($kind === 'sale' ? $batch['date_end'] : date('Y-m-d', strtotime($batch['date_end'].' +45 days')));
+        $from = GETPOST('from', 'alphanohtml') ?: $period['date_start'];
+        $to = GETPOST('to', 'alphanohtml') ?: ($kind === 'sale' ? $period['date_end'] : date('Y-m-d', strtotime($period['date_end'].' +45 days')));
         KreaEatsReport::date($from); KreaEatsReport::date($to);
         $page = max(0, GETPOSTINT('candidatepage'));
         $allReceipts = GETPOSTINT('allreceipts') === 1;

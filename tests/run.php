@@ -201,6 +201,36 @@ try {
     check(count($service->candidates('sale',$store,'',0,false,array('start'=>'2026-10-01','end'=>'2026-10-31')))===0,'Candidate date filtering');
     check(count($service->candidates('bank',$store,'',0,false,array('exact_amount'=>1)))===0,'Default bank search excludes unrelated amounts');
     check($service->availableAmount('bank',31,'120.00')===0,'Already associated receipt is unavailable');
+    check($service->settlements(0,0,'2026-09-07','2026-09-07')[0]['period_source']==='report','Legacy evidence retains a labelled export-period fallback');
+    check($service->dashboard('2026-09-01','2026-09-07')['bank']===12000,'Cached totals refresh after allocation writes');
+    rejects(fn()=>$service->settlements(0,0,'2026-10-31','2026-10-01'),'KreaEatsInvalidPeriod');
+    $monthly=$new; $monthly['meta']['id']='monthly-payouts'; $monthly['meta']['start_date']='2026-12-01'; $monthly['meta']['end_date']='2026-12-30';
+    $monthly['rows']=array();
+    foreach (array(array(1,6),array(7,13),array(14,20),array(21,27),array(28,30)) as $group=>$days) {
+        foreach ($days as $day) {
+            $r=paymentFixture($uuid);$r['Order Date']='12/'.$day.'/26';$r['Order ID']='ORDER-'.$day;$r['Workflow ID']='WORKFLOW-'.$day;
+            $r['Payout reference ID']=$group===4 ? '' : 'PAYOUT-'.$group;$r['Payout Date']='';$monthly['rows'][]=$r;
+        }
+    }
+    $monthlyBatch=$service->import(1,$monthly,$profile);
+    $groups=$service->settlements(0,0,'2026-12-01','2026-12-30');
+    check(array_column($groups,'date_start')===array('2026-12-28','2026-12-21','2026-12-14','2026-12-07','2026-12-01'),'Monthly export separates and sorts five movement periods');
+    check(array_column($groups,'date_end')===array('2026-12-30','2026-12-27','2026-12-20','2026-12-13','2026-12-06'),'Group end dates include pending payouts');
+    $week=$service->settlements(0,0,'2026-12-07','2026-12-13');
+    check(count($week)===1 && $week[0]['payout_ref']==='PAYOUT-1','Week filter excludes other groups from the same export');
+    check($service->dashboard('2026-12-07','2026-12-13')['net']===2470 && $service->dashboard('2026-12-07','2026-12-13')['payouts']===1,'Filtered KPI totals agree with the group list');
+    check(count($service->settlements(0,0,'2026-12-13','2026-12-14'))===2,'Overlap filter is inclusive at both boundaries');
+    check($service->provenance($week[0]['rowid'])['date_end']==='2026-12-30','Export provenance is not rewritten');
+    check(count($other->settlements(0,0,'2026-12-01','2026-12-30'))===0 && $other->dashboard('2026-12-01','2026-12-30')['net']===0,'Movement periods and totals remain entity scoped');
+    check(count($service->settlements(2,0,'2026-12-01','2026-12-30'))===0,'Foreign restaurant filter cannot expose evidence');
+    $monthly['meta']['id']='paginated-payouts';$monthly['meta']['start_date']='2027-01-01';$monthly['meta']['end_date']='2027-01-30';$monthly['rows']=array();
+    for ($n=0;$n<60;$n++) {
+        $r=paymentFixture($uuid);$r['Order Date']=$n<55 ? '1/1/27' : '1/29/27';$r['Payout reference ID']='PAGE-'.$n;$r['Order ID']='ORDER-'.$n;$r['Workflow ID']='WORKFLOW-'.$n;$monthly['rows'][]=$r;
+    }
+    $service->import(1,$monthly,$profile);
+    $first=$service->settlements(0,0,'2027-01-01','2027-01-01');$second=$service->settlements(0,50,'2027-01-01','2027-01-01');
+    check(count($first)===51 && count($second)===5 && count(array_unique(array_merge(array_column(array_slice($first,0,50),'rowid'),array_column($second,'rowid'))))===55,'Movement filtering happens before pagination with no missing groups');
+    check($service->dashboard('2027-01-01','2027-01-01')['net']===55*1235,'Dashboard totals cover all filtered pages');
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();

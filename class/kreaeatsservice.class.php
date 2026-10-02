@@ -14,6 +14,7 @@ class KreaEatsService
     private $user;
     private $entity;
     private $uberField = null;
+    private $settlementIndex = null;
 
     public function __construct($db, $user, $entity)
     {
@@ -66,6 +67,7 @@ class KreaEatsService
             if ($this->db->commit() < 0) {
                 throw new RuntimeException('KreaEatsDatabaseError');
             }
+            $this->settlementIndex = null;
             return $result;
         } catch (Throwable $e) {
             $this->db->rollback();
@@ -217,12 +219,34 @@ class KreaEatsService
 
     public function settlements($storeId = 0, $offset = 0, $start = '', $end = '')
     {
-        return $this->rows('SELECT s.rowid,s.payout_ref,s.gross,s.fees,s.adjustments,s.net,s.review_note,r.label,b.date_start,b.date_end FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity.$this->periodWhere($start, $end).($storeId ? ' AND s.fk_store='.(int) $storeId : '').' ORDER BY b.date_end DESC,s.rowid DESC'.$this->db->plimit(51, max(0, (int) $offset)));
+        return array_slice($this->periodSettlements($storeId, $start, $end), max(0, (int) $offset), 51);
     }
 
-    private function periodWhere($start, $end)
+    /** Share the same movement-period selection between totals and paginated rows. */
+    private function periodSettlements($storeId, $start, $end)
     {
-        return ($start !== '' ? ' AND b.date_end>='.$this->str(KreaEatsReport::date($start)) : '').($end !== '' ? ' AND b.date_start<='.$this->str(KreaEatsReport::date($end)) : '');
+        if ($start !== '') { KreaEatsReport::date($start); }
+        if ($end !== '') { KreaEatsReport::date($end); }
+        if ($start !== '' && $end !== '' && $start > $end) { throw new RuntimeException('KreaEatsInvalidPeriod'); }
+        if ($this->settlementIndex === null) {
+            $index = array();
+            $result = $this->q('SELECT s.rowid,s.fk_store,s.payout_ref,s.gross,s.fees,s.adjustments,s.net,s.review_note,s.evidence_json,r.label,b.date_start,b.date_end, (SELECT COALESCE(SUM(l.amount),0) FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.kind=\'bank\' AND l.active=1) as bank FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity);
+            while ($row = $this->db->fetch_array($result)) {
+                $row = array_filter($row, 'is_string', ARRAY_FILTER_USE_KEY);
+                $period = KreaEatsReport::movementPeriod(json_decode($row['evidence_json'], true, 32, JSON_THROW_ON_ERROR), $row['date_start'], $row['date_end']);
+                unset($row['evidence_json']);
+                $index[] = array_replace($row, $period);
+            }
+            $this->db->free($result);
+            usort($index, static function ($a, $b) {
+                return strcmp($b['date_end'], $a['date_end']) ?: ((int) $b['rowid'] <=> (int) $a['rowid']);
+            });
+            $this->settlementIndex = $index;
+        }
+        return array_values(array_filter($this->settlementIndex, static function ($row) use ($storeId, $start, $end) {
+            return (!$storeId || (int) $row['fk_store'] === (int) $storeId)
+                && ($start === '' || $row['date_end'] >= $start) && ($end === '' || $row['date_start'] <= $end);
+        }));
     }
 
     public function batches($storeId = 0)
@@ -232,8 +256,12 @@ class KreaEatsService
 
     public function dashboard($start, $end)
     {
-        $rows = $this->rows('SELECT COUNT(*) as payouts,COALESCE(SUM(s.gross),0) as gross,COALESCE(SUM(s.fees),0) as fees,COALESCE(SUM(s.net),0) as net,COALESCE(SUM(s.adjustments),0) as adjustments,COALESCE(SUM((SELECT COALESCE(SUM(l.amount),0) FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.kind=\'bank\' AND l.active=1)),0) as bank FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND b.superseded_by=0'.$this->periodWhere($start, $end));
-        return array_map('intval', $rows[0]);
+        $totals = array('gross'=>0, 'fees'=>0, 'net'=>0, 'adjustments'=>0, 'bank'=>0);
+        $rows = $this->periodSettlements(0, $start, $end);
+        foreach ($rows as $row) {
+            foreach ($totals as $key=>$value) { $totals[$key] += (int) $row[$key]; }
+        }
+        return array('payouts'=>count($rows)) + $totals;
     }
 
     public function availableAmount($kind, $targetId, $amount)

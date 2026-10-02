@@ -34,4 +34,12 @@ testPayment(KreaEatsReport::status($s,$covered)==='investigate');
 $s['review_note']='Reviewed other adjustment';testPayment(KreaEatsReport::status($s,$covered)==='explained');
 $row['Other payments (incl VAT)']='0';$row['Total payout']='12.60';$g=$normalize(array($row))[0];$s=$g+array('evidence_json'=>json_encode($g['rows']),'review_note'=>'');
 testPayment(KreaEatsReport::status($s,array('sale'=>1520,'fee'=>360,'bank'=>1260))==='matched');
+$period = KreaEatsReport::movementPeriod(array(array('order_date'=>'2026-09-21'), array('order_date'=>'2026-09-27', 'order_ref'=>'')), '2026-09-01', '2026-09-30');
+testPayment($period === array('date_start'=>'2026-09-21', 'date_end'=>'2026-09-27', 'period_source'=>'movements'));
+foreach (array(array(), array(array('payout_date'=>'2026-09-28')), array(array('order_date'=>'2026-09-31')), array(array('order_date'=>'2026-09-21'), array('order_date'=>''))) as $evidence) {
+    $fallback = KreaEatsReport::movementPeriod($evidence, '2026-09-01', '2026-09-30');
+    testPayment($fallback === array('date_start'=>'2026-09-01', 'date_end'=>'2026-09-30', 'period_source'=>'report'));
+}
+$outside = KreaEatsReport::movementPeriod(array(array('order_date'=>'2026-08-31'), array()), '2026-09-01', '2026-09-30');
+testPayment($outside['date_start'] === '2026-08-31' && $outside['period_source'] === 'report');
 echo "$checks payment profile checks passed.\n";
