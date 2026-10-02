@@ -47,6 +47,11 @@ if (!$stores) {
         $key = $result['state'] === 'imported' ? ($result['rows'] ? 'KreaEatsSyncDone' : 'KreaEatsNoMovements') : 'KreaEatsExport'.ucfirst($result['state']);
         print '<section class="ke-notice" role="status"><strong>'.kreaeatsText($key).'</strong> '.($result['state'] === 'imported' ? '<a href="'.kreaeatsUrl().'">'.kreaeatsText('KreaEatsOpenWorkspace').'</a>' : kreaeatsText('KreaEatsWaitHelp')).'</section>';
     }
+    if (isset($result['automatic_bank'])) {
+        $bank = $result['automatic_bank'];
+        print '<p class="ke-notice" role="status">'.kreaeatsEscape($langs->transnoentities($bank['skipped'] ? 'KreaEatsAutoNoPermission' : 'KreaEatsBankAutoResult', $bank['matched'])).'</p>';
+        if ($bank['failed']) { print '<p class="ke-alert">'.kreaeatsEscape($langs->transnoentities('KreaEatsAutoFailed', $bank['failed'])).'</p>'; }
+    }
     if (isset($result['automatic_sales'])) {
         $auto = $result['automatic_sales'];
         print '<p class="ke-notice" role="status">'.kreaeatsEscape($langs->transnoentities($auto['skipped'] ? 'KreaEatsAutoNoPermission' : 'KreaEatsAutoResult', $auto['matched'])).'</p>';

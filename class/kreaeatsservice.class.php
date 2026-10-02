@@ -7,6 +7,7 @@
  */
 require_once __DIR__.'/kreaeatsreport.class.php';
 require_once __DIR__.'/kreaeatsautomatch.class.php';
+require_once __DIR__.'/kreaeatsautobank.class.php';
 
 /** Transactional evidence allocations. Never writes native accounting or bank records. */
 class KreaEatsService
@@ -530,6 +531,75 @@ class KreaEatsService
         foreach ($rows as $row) {
             try { $result['matched'] += $this->automaticSales($row['rowid']); }
             catch (Throwable $e) { $result['failed']++; dol_syslog('KreaEats automatic sales failed for settlement '.(int) $row['rowid'], LOG_WARNING); }
+        }
+        return $result;
+    }
+
+    /** Read-only plan, independent of DoliZSynch sales properties. */
+    public function automaticBankPlan($id, $lock = false)
+    {
+        $s = $this->settlement($id, $lock);
+        $store = $this->store($s['fk_store']);
+        if ((int) $this->provenance($id)['superseded_by']) { throw new RuntimeException('KreaEatsArchivedReport'); }
+        $links = $this->rows('SELECT kind,amount,active FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id);
+        $reference = KreaEatsAutoBank::reference($s['payout_ref']);
+        $candidates = array(); $count = 0;
+        if ($reference !== '' && KreaEatsAutoBank::window($s)) {
+            // Search every occurrence of the full reference, including other dates, to reject duplicates.
+            for ($offset = 0; ; $offset += 50) {
+                $page = $this->candidates('bank', $store, $reference, 0, $lock, array('offset'=>$offset));
+                foreach (array_slice($page, 0, 50) as $candidate) {
+                    $candidate['available'] = $this->availableAmount('bank', $candidate['rowid'], $candidate['amount']);
+                    $candidates[] = $candidate;
+                }
+                if (count($page) < 51) { break; }
+            }
+            // A receiving account may be shared by multiple restaurants in this entity.
+            $sources = $this->rows('SELECT s.payout_ref FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity WHERE s.entity='.$this->entity.' AND r.fk_account='.(int) $store['fk_account'].' AND b.superseded_by=0');
+            foreach ($sources as $source) { if (KreaEatsAutoBank::reference($source['payout_ref']) === $reference) { $count++; } }
+        }
+        $plan = KreaEatsAutoBank::plan($s, $candidates, $links, $count);
+        if ($this->summary($s)['state'] === 'stale') { $plan = array('state'=>'stale', 'amount'=>(int) $s['net']); }
+        return $plan;
+    }
+
+    public function automaticBank($id)
+    {
+        $this->permit('reconcile');
+        return $this->transaction(function () use ($id) {
+            $initial = $this->settlement($id);
+            $this->store($initial['fk_store'], true);
+            $plan = $this->automaticBankPlan($id, true);
+            if ($plan['state'] === 'stale') { throw new RuntimeException('KreaEatsAutoStale'); }
+            if ($plan['state'] !== 'ready') { return 0; }
+            $target = $plan['target']; unset($target['available']);
+            $reason = 'Automatic bank match: unique full payout reference, exact amount and receipt within seven days of payout.';
+            $key = substr(hash('sha256', 'auto-bank-v1|'.$this->entity.'|'.$id.'|'.$target['rowid']), 0, 32);
+            $this->allocateLocked($id, 'bank', $target['rowid'], $plan['amount'], $reason, hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), 0, $key);
+            return 1;
+        });
+    }
+
+    public function automaticBankPeriod($start, $end)
+    {
+        $this->permit('reconcile');
+        KreaEatsReport::date($start); KreaEatsReport::date($end);
+        return $this->runAutomaticBank($this->periodSettlements(0, $start, $end));
+    }
+
+    public function automaticBankBatch($batchId)
+    {
+        if (!$this->user->hasRight('kreaeats', 'reconcile')) { return array('matched'=>0, 'failed'=>0, 'skipped'=>true); }
+        $rows = $this->rows('SELECT s.rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND s.fk_batch='.(int) $batchId.' AND b.superseded_by=0 ORDER BY s.rowid');
+        return $this->runAutomaticBank($rows);
+    }
+
+    private function runAutomaticBank(array $rows)
+    {
+        $result = array('matched'=>0, 'failed'=>0, 'skipped'=>false);
+        foreach ($rows as $row) {
+            try { $result['matched'] += $this->automaticBank($row['rowid']); }
+            catch (Throwable $e) { $result['failed']++; dol_syslog('KreaEats automatic bank matching failed for settlement '.(int) $row['rowid'], LOG_WARNING); }
         }
         return $result;
     }

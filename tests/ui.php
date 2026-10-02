@@ -46,6 +46,7 @@ class UiService {
     public function history($id) { return array(); }
     public $codesEnabled = false;
     public function usesUberCodes() { return $this->codesEnabled; }
+    public function automaticBankPlan($id) { return array('state'=>'notfound'); }
     public function automaticSalesPlan($id) { return $this->codesEnabled ? array(1=>array('state'=>'ready')) : array(); }
     public function candidates(...$args) { return array(array('rowid'=>31,'ref'=>'Uber transfer <demo>','external_ref'=>'PAY-DEMO','document_date'=>'2026-09-08','amount'=>'12.35')); }
     public function availableAmount($kind,$id,$amount) { return 1235; }
@@ -124,6 +125,8 @@ verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="au
 $service->codesEnabled = false;
 
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="allocate"'), 'Read-only user cannot allocate');
+verifyUi(str_contains($automatic, 'name="action" value="autobank"') && str_contains($automatic, 'No bank receipt with this full payout reference'), 'Bank action explains missing evidence');
+verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="autobank"'), 'Read-only users cannot run bank matching');
 $user->canReconcile = true;
 $_GET = array();$service->populated=false;
 KreaEatsConnector::$offline=true;
@@ -137,4 +140,4 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'), $langs->transnoentities('
 if (isset($argv[1])) {
     file_put_contents($argv[1], '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KreaEats UI verification</title><style>body{font-family:Arial,sans-serif;margin:24px;background:#fafbfa}'.file_get_contents(dirname(__DIR__).'/css/kreaeats.css').'</style><body><p style="padding:12px;background:#fff1df">DESIGN VERIFICATION · FICTIONAL DATA · Production uses the same PHP views.</p>'.$populated.$detail.$import.'</body></html>');
 }
-echo "18 UI checks passed using rendered page controllers.\n";
+echo "20 UI checks passed using rendered page controllers.\n";

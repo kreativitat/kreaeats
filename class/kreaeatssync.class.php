@@ -50,6 +50,6 @@ class KreaEatsSync
         if (count($meta['sections'] ?? array()) !== 1) { throw new RuntimeException('KreaEatsUnknownSchema'); }
         $source = $this->client->section($reportId, $meta['sections'][0]['section_id'], $store['store_uuid']);
         $batch = $this->service->import($storeId, $source, KreaEatsPayment::mapping($store['store_uuid']));
-        return array('state'=>'imported', 'rows'=>count($source['rows']), 'batches'=>array($batch), 'automatic_sales'=>$this->service->automaticSalesBatch($batch));
+        return array('state'=>'imported', 'rows'=>count($source['rows']), 'batches'=>array($batch), 'automatic_sales'=>$this->service->automaticSalesBatch($batch), 'automatic_bank'=>$this->service->automaticBankBatch($batch));
     }
 }

@@ -37,7 +37,7 @@ class KreaEatsWorkspace
         }
         print '</section><p class="ke-muted">'.kreaeatsText('KreaEatsPeriodHelp').'</p>';
         print KreaEatsView::statusHelp();
-        if ($this->user->hasRight('kreaeats', 'reconcile')) { $this->automaticSalesForm(0, $start, $end); }
+        if ($this->user->hasRight('kreaeats', 'reconcile')) { $this->automaticSalesForm(0, $start, $end); $this->automaticBankForm(0, $start, $end); }
         $rows = $this->service->settlements(0, $page * 50, $start, $end);
         $next = count($rows) > 50;
         $this->pagination($params, $page, $next);
@@ -88,6 +88,18 @@ class KreaEatsWorkspace
         print '<button'.($id && !$counts['ready'] ? ' disabled' : '').'>'.kreaeatsText('KreaEatsAutoRun').'</button></form></section>';
     }
 
+    private function automaticBankForm($id, $start, $end, array $plan = array())
+    {
+        print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsBankAutoTitle').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsBankAutoHelp').'</p>';
+        if ($id) { print '<p class="ke-notice">'.kreaeatsText('KreaEatsBankAuto'.ucfirst($plan['state'])).'</p>'; }
+        if ($this->user->hasRight('kreaeats', 'reconcile')) {
+            print '<form method="post">'; kreaeatsPostFields('autobank', $id);
+            if (!$id) { print '<input type="hidden" name="start" value="'.kreaeatsEscape($start).'"><input type="hidden" name="end" value="'.kreaeatsEscape($end).'">'; }
+            print '<button>'.kreaeatsText('KreaEatsBankAutoRun').'</button></form>';
+        }
+        print '</section>';
+    }
+
     private function pagination(array $params, $page, $next, $name = 'page')
     {
         if (!$page && !$next) { return; }
@@ -112,6 +124,7 @@ class KreaEatsWorkspace
         print KreaEatsView::statusHelp();
         $autoPlan = !$archived ? $this->service->automaticSalesPlan($id) : array();
         if ($canEdit) { $this->automaticSalesForm($id, '', '', $autoPlan); }
+        if (!$archived) { $this->automaticBankForm($id, '', '', $this->service->automaticBankPlan($id)); }
         if ($s['payout_ref'] === '') { print '<p class="ke-notice">'.kreaeatsText('KreaEatsPendingHelp').'</p>'; }
         $difference = (int) $s['gross'] + (int) $s['fees'] + (int) $s['adjustments'] - (int) $s['net'];
         print '<section class="ke-waterfall">';

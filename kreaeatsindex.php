@@ -15,6 +15,10 @@ try {
             $result = $id ? array('matched'=>$service->automaticSales($id), 'failed'=>0) : $service->automaticSalesPeriod(GETPOST('start', 'alphanohtml'), GETPOST('end', 'alphanohtml'));
             setEventMessages($langs->trans('KreaEatsAutoResult', $result['matched']), null, 'mesgs');
             if ($result['failed']) { setEventMessages($langs->trans('KreaEatsAutoFailed', $result['failed']), null, 'warnings'); }
+        } elseif ($action === 'autobank') {
+            $result = $id ? array('matched'=>$service->automaticBank($id), 'failed'=>0) : $service->automaticBankPeriod(GETPOST('start', 'alphanohtml'), GETPOST('end', 'alphanohtml'));
+            setEventMessages($langs->trans('KreaEatsBankAutoResult', $result['matched']), null, 'mesgs');
+            if ($result['failed']) { setEventMessages($langs->trans('KreaEatsAutoFailed', $result['failed']), null, 'warnings'); }
         } elseif ($action === 'allocate') {
             $service->allocate($id, GETPOST('kind', 'aZ09'), GETPOSTINT('target'), KreaEatsReport::cents(GETPOST('amount', 'alphanohtml')), GETPOST('reason', 'alphanohtml'), GETPOST('snapshot', 'alphanohtml'), GETPOSTINT('orderrow'), GETPOST('request_key', 'alphanohtml'));
         } elseif ($action === 'unlink') {
@@ -24,8 +28,8 @@ try {
         } else {
             throw new RuntimeException('KreaEatsInvalidAllocation');
         }
-        if ($action !== 'autosales') { setEventMessages($langs->trans('KreaEatsSaved'), null, 'mesgs'); }
-        header('Location: '.dol_buildpath('/kreaeats/kreaeatsindex.php', 1).'?mainmenu=billing&leftmenu=&id='.$id.(!$id && $action === 'autosales' ? '&start='.rawurlencode(GETPOST('start', 'alphanohtml')).'&end='.rawurlencode(GETPOST('end', 'alphanohtml')) : ''));
+        if (!in_array($action, array('autosales', 'autobank'), true)) { setEventMessages($langs->trans('KreaEatsSaved'), null, 'mesgs'); }
+        header('Location: '.dol_buildpath('/kreaeats/kreaeatsindex.php', 1).'?mainmenu=billing&leftmenu=&id='.$id.(!$id && in_array($action, array('autosales', 'autobank'), true) ? '&start='.rawurlencode(GETPOST('start', 'alphanohtml')).'&end='.rawurlencode(GETPOST('end', 'alphanohtml')) : ''));
         exit;
     }
 } catch (Throwable $e) {

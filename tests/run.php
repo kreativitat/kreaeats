@@ -275,6 +275,46 @@ try {
     sql('UPDATE '.MAIN_DB_PREFIX.'facture SET total_ttc=15.20 WHERE rowid=305');
     check($restrictedService->automaticSalesBatch($autoBatch)['skipped']===true,'Import-only users cannot auto allocate');
     check($service->automaticSalesPeriod('2027-02-01','2027-02-07')['matched']===0,'Period rerun preserves completed and removed associations');
+    $bankSource=$new;$bankSource['meta']['id']='auto-bank';$bankSource['meta']['start_date']='2027-03-01';$bankSource['meta']['end_date']='2027-03-07';
+    $r=paymentFixture($uuid);$r['Order Date']='3/1/27';$r['Payout Date']='3/8/27';$r['Payout reference ID']='BANK-PAYOUT-123';$bankSource['rows']=array($r);
+    $bankBatch=$service->import(1,$bankSource,$profile);$bankId=$service->settlements(0,0,'2027-03-01','2027-03-07')[0]['rowid'];
+    sql("INSERT INTO ".MAIN_DB_PREFIX."bank VALUES (401,'UBER BANK-PAYOUT-123','',12.35,'2027-03-09',8),(402,'UBER BANK-PAYOUT-123','',12.35,'2027-03-09',9),(403,'Unrelated deposit','',12.35,'2027-03-09',7)");
+    check($service->automaticBankPlan($bankId)['state']==='notfound','Bank plan rejects foreign company, wrong currency/account and amount-only matches');
+    sql("INSERT INTO ".MAIN_DB_PREFIX."bank VALUES (404,'UBER BANK-PAYOUT-123','',12.35,'2027-03-09',7),(405,'UBER BANK-PAYOUT-123','',99.00,'2027-03-09',7)");
+    check($service->automaticBank($bankId)===0 && $service->automaticBankPlan($bankId)['state']==='duplicate','Duplicate bank references reject even when only one amount matches');
+    sql('DELETE FROM '.MAIN_DB_PREFIX.'bank WHERE rowid=405');
+    for ($n=500;$n<560;$n++) { sql("INSERT INTO ".MAIN_DB_PREFIX."bank VALUES ($n,'UBER BANK-PAYOUT-123X','',12.35,'2027-03-09',7)"); }
+    check($service->automaticBankPlan($bankId)['state']==='ready','All candidate pages are searched and longer reference tokens rejected');
+    $duplicateSource=$bankSource;$duplicateSource['meta']['id']='duplicate-bank-ref';$duplicateSource['meta']['start_date']='2027-04-01';$duplicateSource['meta']['end_date']='2027-04-07';$duplicateSource['rows'][0]['Order Date']='4/1/27';
+    rejects(fn()=>$service->import(1,$duplicateSource,$profile),'KreaEatsPayoutAlreadyImported');
+    $sourceEnabled=false;
+    check($service->automaticBankPlan($bankId)['state']==='ready','Bank matching works without DoliZSynch');
+    rejects(fn()=>$other->automaticBank($bankId),'KreaEatsNotFound');
+    rejects(fn()=>$restrictedService->automaticBank($bankId),'KreaEatsForbidden');
+    check($restrictedService->automaticBankBatch($bankBatch)['skipped']===true,'Import-only users cannot associate receipts');
+    class BankFailureDb {
+        private $db;
+        public function __construct($db){$this->db=$db;}
+        public function __call($name,$args){return $this->db->$name(...$args);}
+        public function query($sql){if(strpos($sql,'INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_audit')===0){return false;}return $this->db->query($sql);}
+    }
+    $bankFailure=new KreaEatsService(new BankFailureDb($db),$user,42);
+    rejects(fn()=>$bankFailure->automaticBank($bankId),'KreaEatsDatabaseError');
+    check(count($service->links($bankId))===0 && count($service->history($bankId))===0,'Audit failure rolls back bank allocation');
+    $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.'bank ORDER BY rowid');$bankBefore=array();while($r=$db->fetch_array($q)){$bankBefore[]=$r;}
+    check($service->automaticBankBatch($bankBatch)===array('matched'=>1,'failed'=>0,'skipped'=>false),'Imported payouts associate eligible receipts');
+    check($service->automaticBankPeriod('2027-03-01','2027-03-07')['matched']===0,'Bank repeat run is idempotent');
+    check($service->automaticBankPlan($bankId)['state']==='matched' && $service->summary($service->settlement($bankId))['allocated']['bank']===1235,'Exact bank coverage is persisted');
+    check($service->summary($service->settlement($bankId))['state']!=='matched','Bank match alone never completes sales and fee reconciliation');
+    $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.'bank ORDER BY rowid');$bankAfter=array();while($r=$db->fetch_array($q)){$bankAfter[]=$r;}
+    check($bankBefore===$bankAfter,'Native bank movements remain unchanged');
+    sql("UPDATE ".MAIN_DB_PREFIX."bank SET amount=12.36 WHERE rowid=404");
+    check($service->automaticBankPlan($bankId)['state']==='stale','Changed bank evidence is shown as stale');
+    rejects(fn()=>$service->automaticBank($bankId),'KreaEatsAutoStale');
+    sql("UPDATE ".MAIN_DB_PREFIX."bank SET amount=12.35 WHERE rowid=404");
+    $bankLink=$service->links($bankId)[0];$service->unlink($bankId,$bankLink['rowid'],'Removed after receipt review');
+    check($service->automaticBank($bankId)===0 && $service->automaticBankPlan($bankId)['state']==='manual','Removed bank associations stay removed');
+    $sourceEnabled=true;
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();

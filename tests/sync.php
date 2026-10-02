@@ -10,6 +10,8 @@ if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 require dirname(__DIR__).'/class/kreaeatsreport.class.php';
 require dirname(__DIR__).'/class/kreaeatssync.class.php';
 class SyncService {
+    public $bankCalls=0;
+    public function automaticBankBatch($id) {$this->bankCalls++;return array("matched"=>1,"failed"=>0,"skipped"=>false);}
     public $imports=0;public $autoCalls=0;
     public function automaticSalesBatch($id) {$this->autoCalls++;return array("matched"=>2,"failed"=>0,"skipped"=>false);}
     public function store($id) { if ($id!==7) {throw new RuntimeException('KreaEatsNotFound');} return array('entity'=>42,'store_uuid'=>'store-test'); }
@@ -37,6 +39,6 @@ $key=$client->key;$sync->request(7,'2026-09-01','2026-09-07');syncCheck($client-
 $client->reports=array($client->meta);$before=$client->requests;$sync->request(7,'2026-09-01','2026-09-07');syncCheck($client->requests===$before);
 $client->meta['state']='complete';$client->meta['sections']=array(array('section_id'=>'one'));
 syncCheck($sync->collect(7,'demo')['state']==='imported' && $service->imports===1);
-$client->meta['sections'][]=array('section_id'=>'two');syncFail(fn()=>$sync->collect(7,'demo'),'KreaEatsUnknownSchema');syncCheck($service->imports===1);syncCheck($service->autoCalls===1);
+$client->meta['sections'][]=array('section_id'=>'two');syncFail(fn()=>$sync->collect(7,'demo'),'KreaEatsUnknownSchema');syncCheck($service->imports===1);syncCheck($service->autoCalls===1);syncCheck($service->bankCalls===1);
 $client->meta['entity']=77;syncFail(fn()=>$sync->collect(7,'demo'),'KreaEatsForbidden');
 echo "$checks synchronization checks passed.\n";
