@@ -37,6 +37,7 @@ class KreaEatsWorkspace
         }
         print '</section><p class="ke-muted">'.kreaeatsText('KreaEatsPeriodHelp').'</p>';
         print KreaEatsView::statusHelp();
+        if ($this->user->hasRight('kreaeats', 'reconcile')) { $this->automaticSalesForm(0, $start, $end); }
         $rows = $this->service->settlements(0, $page * 50, $start, $end);
         $next = count($rows) > 50;
         $this->pagination($params, $page, $next);
@@ -67,6 +68,26 @@ class KreaEatsWorkspace
         $this->pagination($params, $page, $next);
     }
 
+    private function automaticSalesForm($id, $start, $end, array $plan = array())
+    {
+        print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsAutoTitle').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsAutoHelp').'</p>';
+        if (!$this->service->usesUberCodes()) {
+            print '<p class="ke-notice">'.kreaeatsText('KreaEatsAutoDisabled').'</p></section>';
+            return;
+        }
+        if ($id) {
+            $counts = array('matched'=>0, 'ready'=>0, 'review'=>0);
+            foreach ($plan as $item) {
+                if ($item['state'] === 'adjustment') { continue; }
+                $counts[in_array($item['state'], array('matched', 'ready'), true) ? $item['state'] : 'review']++;
+            }
+            print '<p>'.(int) $counts['matched'].' '.kreaeatsText('KreaEatsAutoCountMatched').' · '.(int) $counts['ready'].' '.kreaeatsText('KreaEatsAutoCountReady').' · '.(int) $counts['review'].' '.kreaeatsText('KreaEatsAutoCountReview').'</p>';
+        }
+        print '<form method="post">'; kreaeatsPostFields('autosales', $id);
+        if (!$id) { print '<input type="hidden" name="start" value="'.kreaeatsEscape($start).'"><input type="hidden" name="end" value="'.kreaeatsEscape($end).'">'; }
+        print '<button'.($id && !$counts['ready'] ? ' disabled' : '').'>'.kreaeatsText('KreaEatsAutoRun').'</button></form></section>';
+    }
+
     private function pagination(array $params, $page, $next, $name = 'page')
     {
         if (!$page && !$next) { return; }
@@ -89,6 +110,8 @@ class KreaEatsWorkspace
         $canEdit = !$archived && $this->user->hasRight('kreaeats', 'reconcile');
         print '<a href="'.kreaeatsUrl().'">← '.kreaeatsText('KreaEatsAllSettlements').'</a><div class="ke-heading"><div><h2>'.KreaEatsView::movementPeriod($period).'</h2><p class="ke-muted">'.kreaeatsEscape($store['label']).' · '.count($rows).' '.kreaeatsText('KreaEatsReportLines').'</p></div>'.KreaEatsView::status($archived ? 'archived' : $summary['state']).'</div>';
         print KreaEatsView::statusHelp();
+        $autoPlan = !$archived ? $this->service->automaticSalesPlan($id) : array();
+        if ($canEdit) { $this->automaticSalesForm($id, '', '', $autoPlan); }
         if ($s['payout_ref'] === '') { print '<p class="ke-notice">'.kreaeatsText('KreaEatsPendingHelp').'</p>'; }
         $difference = (int) $s['gross'] + (int) $s['fees'] + (int) $s['adjustments'] - (int) $s['net'];
         print '<section class="ke-waterfall">';
@@ -112,7 +135,7 @@ class KreaEatsWorkspace
         print '</section>';
         if ($canEdit) { $this->matching($s, $store, $period, $summary, $kind, $selected); }
         $this->links($id, $store, $canEdit);
-        $this->orders($s, $rows, $canEdit);
+        $this->orders($s, $rows, $canEdit, $autoPlan);
         $this->breakdown($rows);
         print '<section class="ke-panel"><details'.($s['review_note'] ? ' open' : '').'><summary>'.kreaeatsText('KreaEatsExplanation').'</summary><p class="ke-muted">'.kreaeatsText('KreaEatsExplanationHelp').'</p><p>'.nl2br(kreaeatsEscape($s['review_note'])).'</p>';
         if ($canEdit) { print '<form method="post" class="ke-inline">'; kreaeatsPostFields('review', $id); print '<input name="reason" minlength="5" maxlength="2000" required aria-label="'.kreaeatsText('KreaEatsExplanation').'" placeholder="'.kreaeatsText('KreaEatsNotePlaceholder').'"><button>'.kreaeatsText('Save').'</button></form>'; }
@@ -193,7 +216,7 @@ class KreaEatsWorkspace
         print '</table></div></section>';
     }
 
-    private function orders(array $s, array $rows, $canEdit)
+    private function orders(array $s, array $rows, $canEdit, array $autoPlan)
     {
         $page = max(0, GETPOSTINT('rowpage'));
         $next = count($rows) > ($page + 1) * 25;
@@ -209,6 +232,7 @@ class KreaEatsWorkspace
             print '<tr><td>'.kreaeatsEscape($row['order_ref'] ?: ($row['raw']['Other payments description'] ?? '—')).'</td><td>'.(!empty($row['order_date']) ? kreaeatsEscape(date('d/m/Y', strtotime($row['order_date']))) : '—').'</td>';
             foreach (array('gross','fees','net') as $field) { print '<td class="ke-number">'.kreaeatsMoney($row[$field]).'</td>'; }
             print '<td>';
+            if (isset($autoPlan[$row['source_row']]) && $row['gross'] > 0) { print '<span class="ke-sub">'.kreaeatsText('KreaEatsAuto'.ucfirst($autoPlan[$row['source_row']]['state'])).'</span>'; }
             if ($row['gross'] > 0 && $canEdit) {
                 print '<a href="'.kreaeatsUrl(array('id'=>$s['rowid'],'kind'=>'sale','orderrow'=>$row['source_row'])).'#matches">'.kreaeatsText(($used[$row['source_row']] ?? 0) === $row['gross'] ? 'KreaEatsComplete' : 'KreaEatsMatchOrder').'</a>';
             } elseif ($row['gross'] < 0) { print '<span class="ke-warning">'.kreaeatsText('KreaEatsRefundReview').'</span>'; }

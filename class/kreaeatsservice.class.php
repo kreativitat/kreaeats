@@ -6,6 +6,7 @@
  * or (at your option) any later version.
  */
 require_once __DIR__.'/kreaeatsreport.class.php';
+require_once __DIR__.'/kreaeatsautomatch.class.php';
 
 /** Transactional evidence allocations. Never writes native accounting or bank records. */
 class KreaEatsService
@@ -333,6 +334,10 @@ class KreaEatsService
                 $sql .= ' AND EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'societe_commerciaux sc WHERE sc.fk_soc=t.fk_soc AND sc.fk_user='.(int) $this->user->id.')';
             }
         }
+        if ($kind === 'sale' && !empty($filters['coded_only'])) {
+            if (!$uberField) { return array(); }
+            $where .= " AND ef.zs_sale_properties IS NOT NULL AND ef.zs_sale_properties<>''";
+        }
         if ($targetId) {
             $where = ' AND t.rowid='.(int) $targetId;
         }
@@ -393,52 +398,140 @@ class KreaEatsService
             throw new RuntimeException('KreaEatsInvalidAllocation');
         }
         return $this->transaction(function () use ($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow, $requestKey) {
-            $s = $this->settlement($id, true);
-            $batch = $this->rows('SELECT superseded_by FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND rowid='.(int) $s['fk_batch'].' FOR UPDATE');
-            if (!$batch || (int) $batch[0]['superseded_by'] > 0) { throw new RuntimeException('KreaEatsArchivedReport'); }
-            $existing = $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND request_key='.$this->str($requestKey).' FOR UPDATE');
-            if ($existing) {
-                $old = $existing[0];
-                if ((int) $old['fk_settlement'] !== (int) $id || $old['kind'] !== $kind || (int) $old['fk_target'] !== (int) $targetId || (int) $old['amount'] !== (int) $amount || (int) $old['source_row'] !== (int) $sourceRow || $old['reason'] !== $reason || (int) $old['fk_user_author'] !== (int) $this->user->id) {
-                    throw new RuntimeException('KreaEatsInvalidAllocation');
-                }
-                return; // Repeated submission never allocates again, even after an unlink.
+            return $this->allocateLocked($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow, $requestKey);
+        });
+    }
+
+    private function allocateLocked($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow, $requestKey)
+    {
+        $s = $this->settlement($id, true);
+        $batch = $this->rows('SELECT superseded_by FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND rowid='.(int) $s['fk_batch'].' FOR UPDATE');
+        if (!$batch || (int) $batch[0]['superseded_by'] > 0) { throw new RuntimeException('KreaEatsArchivedReport'); }
+        $existing = $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND request_key='.$this->str($requestKey).' FOR UPDATE');
+        if ($existing) {
+            $old = $existing[0];
+            if ((int) $old['fk_settlement'] !== (int) $id || $old['kind'] !== $kind || (int) $old['fk_target'] !== (int) $targetId || (int) $old['amount'] !== (int) $amount || (int) $old['source_row'] !== (int) $sourceRow || $old['reason'] !== $reason || (int) $old['fk_user_author'] !== (int) $this->user->id) {
+                throw new RuntimeException('KreaEatsInvalidAllocation');
             }
-            $store = $this->store($s['fk_store']);
-            $targets = $this->candidates($kind, $store, '', $targetId, true);
-            if (!$targets) {
-                throw new RuntimeException('KreaEatsNotFound');
-            }
-            $target = $targets[0];
-            if (!hash_equals(hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), (string) $expectedHash)) {
-                throw new RuntimeException('KreaEatsTargetChanged');
-            }
-            if ($sourceRow) {
-                $evidence = json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
-                $source = null;
-                foreach ($evidence as $row) {
-                    if ((int) $row['source_row'] === (int) $sourceRow) {
-                        $source = $row;
-                    }
-                }
-                if ($kind !== 'sale' || !$source || $source['gross'] <= 0 || (!empty($target['uber_codes']) && !in_array($source['order_ref'], $target['uber_codes'], true))) {
-                    throw new RuntimeException('KreaEatsOrderMismatch');
-                }
-                $rowUsed = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' AND source_row='.(int) $sourceRow.' AND active=1 FOR UPDATE');
-                if ((int) $rowUsed[0]['amount'] + $amount > $source['gross']) {
-                    throw new RuntimeException('KreaEatsOverAllocated');
+            return; // Repeated submission never allocates again, even after an unlink.
+        }
+        $store = $this->store($s['fk_store']);
+        $targets = $this->candidates($kind, $store, '', $targetId, true);
+        if (!$targets) {
+            throw new RuntimeException('KreaEatsNotFound');
+        }
+        $target = $targets[0];
+        if (!hash_equals(hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), (string) $expectedHash)) {
+            throw new RuntimeException('KreaEatsTargetChanged');
+        }
+        if ($sourceRow) {
+            $evidence = json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
+            $source = null;
+            foreach ($evidence as $row) {
+                if ((int) $row['source_row'] === (int) $sourceRow) {
+                    $source = $row;
                 }
             }
-            $capacity = KreaEatsReport::nativeCents($target['amount']);
-            $used = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_target='.(int) $targetId.' AND active=1 FOR UPDATE');
-            $allocated = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_settlement='.(int) $id.' AND active=1 FOR UPDATE');
-            $expected = $kind === 'sale' ? (int) $s['gross'] : ($kind === 'fee' ? -(int) $s['fees'] : (int) $s['net']);
-            if ($amount + (int) $used[0]['amount'] > $capacity || $amount + (int) $allocated[0]['amount'] > $expected) {
+            if ($kind !== 'sale' || !$source || $source['gross'] <= 0 || (!empty($target['uber_codes']) && (KreaEatsAutoMatch::code($source['order_ref']) === '' || !in_array(KreaEatsAutoMatch::code($source['order_ref']), array_map(array('KreaEatsAutoMatch', 'code'), $target['uber_codes']), true)))) {
+                throw new RuntimeException('KreaEatsOrderMismatch');
+            }
+            $rowUsed = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' AND source_row='.(int) $sourceRow.' AND active=1 FOR UPDATE');
+            if ((int) $rowUsed[0]['amount'] + $amount > $source['gross']) {
                 throw new RuntimeException('KreaEatsOverAllocated');
             }
-            $this->q('INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_link (entity,fk_settlement,kind,source_row,request_key,fk_target,amount,snapshot_json,reason,fk_user_author,datec) VALUES ('.$this->entity.','.(int) $id.','.$this->str($kind).','.(int) $sourceRow.','.$this->str($requestKey).','.(int) $targetId.','.(int) $amount.','.$this->str(json_encode($target, JSON_THROW_ON_ERROR)).','.$this->str($reason).','.(int) $this->user->id.',CURRENT_TIMESTAMP)');
-            $this->audit($id, 'allocate', $kind.' #'.(int) $targetId.' source row '.(int) $sourceRow.' '.KreaEatsReport::money($amount).' EUR: '.$reason);
+        }
+        $capacity = KreaEatsReport::nativeCents($target['amount']);
+        $used = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_target='.(int) $targetId.' AND active=1 FOR UPDATE');
+        $allocated = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_settlement='.(int) $id.' AND active=1 FOR UPDATE');
+        $expected = $kind === 'sale' ? (int) $s['gross'] : ($kind === 'fee' ? -(int) $s['fees'] : (int) $s['net']);
+        if ($amount + (int) $used[0]['amount'] > $capacity || $amount + (int) $allocated[0]['amount'] > $expected) {
+            throw new RuntimeException('KreaEatsOverAllocated');
+        }
+        $this->q('INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_link (entity,fk_settlement,kind,source_row,request_key,fk_target,amount,snapshot_json,reason,fk_user_author,datec) VALUES ('.$this->entity.','.(int) $id.','.$this->str($kind).','.(int) $sourceRow.','.$this->str($requestKey).','.(int) $targetId.','.(int) $amount.','.$this->str(json_encode($target, JSON_THROW_ON_ERROR)).','.$this->str($reason).','.(int) $this->user->id.',CURRENT_TIMESTAMP)');
+        $this->audit($id, 'allocate', $kind.' #'.(int) $targetId.' source row '.(int) $sourceRow.' '.KreaEatsReport::money($amount).' EUR: '.$reason);
+    }
+
+    /** Read-only plan; callers may show why a sale still needs review. */
+    public function automaticSalesPlan($id, $lock = false)
+    {
+        $s = $this->settlement($id, $lock);
+        $store = $this->store($s['fk_store']);
+        $batch = $this->provenance($id);
+        if ((int) $batch['superseded_by']) { throw new RuntimeException('KreaEatsArchivedReport'); }
+        $evidence = json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
+        $period = KreaEatsReport::movementPeriod($evidence, $batch['date_start'], $batch['date_end']);
+        $candidates = array(); $sourceCounts = array();
+        $enabled = $this->usesUberCodes();
+        if ($enabled) {
+            // Include every eligible coded invoice, not just the first candidate page.
+            for ($offset = 0; ; $offset += 50) {
+                $page = $this->candidates('sale', $store, '', 0, $lock, array('start'=>$period['date_start'], 'end'=>$period['date_end'], 'offset'=>$offset, 'coded_only'=>true));
+                foreach (array_slice($page, 0, 50) as $candidate) {
+                    $candidate['available'] = $this->availableAmount('sale', $candidate['rowid'], $candidate['amount']);
+                    $candidates[] = $candidate;
+                }
+                if (count($page) < 51) { break; }
+            }
+            // A repeated short order code/date in another active payout is ambiguous too.
+            $sources = $this->rows('SELECT s.evidence_json FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND s.fk_store='.(int) $store['rowid'].' AND b.superseded_by=0');
+            foreach ($sources as $source) {
+                foreach (json_decode($source['evidence_json'], true, 32, JSON_THROW_ON_ERROR) as $row) {
+                    $key = KreaEatsAutoMatch::sourceKey($row);
+                    if ($key !== '' && (int) $row['gross'] !== 0) { $sourceCounts[$key] = ($sourceCounts[$key] ?? 0) + 1; }
+                }
+            }
+        }
+        $links = $this->rows('SELECT kind,source_row,amount,active FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id);
+        return KreaEatsAutoMatch::plan($evidence, $candidates, $links, $sourceCounts, $enabled);
+    }
+
+    public function automaticSales($id)
+    {
+        $this->permit('reconcile');
+        return $this->transaction(function () use ($id) {
+            $initial = $this->settlement($id);
+            $this->store($initial['fk_store'], true);
+            $s = $this->settlement($id, true);
+            if ($this->summary($s)['state'] === 'stale') { throw new RuntimeException('KreaEatsAutoStale'); }
+            $plan = $this->automaticSalesPlan($id, true);
+            $matched = 0;
+            foreach ($plan as $item) {
+                if ($item['state'] !== 'ready') { continue; }
+                $target = $item['target']; unset($target['available']);
+                $reason = 'Automatic sale match: unique configured Uber code, invoice date and exact total.';
+                $key = substr(hash('sha256', 'auto-sale-v1|'.$this->entity.'|'.$id.'|'.$item['source_row'].'|'.$target['rowid']), 0, 32);
+                $this->allocateLocked($id, 'sale', $target['rowid'], $item['amount'], $reason, hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), $item['source_row'], $key);
+                $matched++;
+            }
+            return $matched;
         });
+    }
+
+    public function automaticSalesPeriod($start, $end)
+    {
+        $this->permit('reconcile');
+        KreaEatsReport::date($start); KreaEatsReport::date($end);
+        $rows = $this->periodSettlements(0, $start, $end);
+        return $this->runAutomaticSales($rows);
+    }
+
+    /** Called after an import; source import remains valid if automatic matching fails. */
+    public function automaticSalesBatch($batchId)
+    {
+        $result = array('matched'=>0, 'failed'=>0, 'skipped'=>false);
+        if (!$this->user->hasRight('kreaeats', 'reconcile')) { $result['skipped'] = true; return $result; }
+        $rows = $this->rows('SELECT s.rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND s.fk_batch='.(int) $batchId.' AND b.superseded_by=0 ORDER BY s.rowid');
+        return $this->runAutomaticSales($rows);
+    }
+
+    private function runAutomaticSales(array $rows)
+    {
+        $result = array('matched'=>0, 'failed'=>0, 'skipped'=>false);
+        foreach ($rows as $row) {
+            try { $result['matched'] += $this->automaticSales($row['rowid']); }
+            catch (Throwable $e) { $result['failed']++; dol_syslog('KreaEats automatic sales failed for settlement '.(int) $row['rowid'], LOG_WARNING); }
+        }
+        return $result;
     }
 
     private function audit($id, $event, $detail)

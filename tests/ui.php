@@ -44,7 +44,9 @@ class UiService {
     public function provenance($id) { return array('date_start'=>'2026-09-01','date_end'=>'2026-09-30','superseded_by'=>0,'datec'=>'2026-09-08 09:00:00'); }
     public function links($id) { return array(); }
     public function history($id) { return array(); }
-    public function usesUberCodes() { return false; }
+    public $codesEnabled = false;
+    public function usesUberCodes() { return $this->codesEnabled; }
+    public function automaticSalesPlan($id) { return $this->codesEnabled ? array(1=>array('state'=>'ready')) : array(); }
     public function candidates(...$args) { return array(array('rowid'=>31,'ref'=>'Uber transfer <demo>','external_ref'=>'PAY-DEMO','document_date'=>'2026-09-08','amount'=>'12.35')); }
     public function availableAmount($kind,$id,$amount) { return 1235; }
 
@@ -114,7 +116,13 @@ $_GET = array('id'=>1,'kind'=>'sale');
 $sales = renderPage('kreaeatsindex.php');
 verifyUi(str_contains($sales, 'name="from" value="2026-09-01"') && str_contains($sales, 'name="to" value="2026-09-01"'), 'Sales candidate defaults use movement dates');
 verifyUi(str_contains(KreaEatsView::movementPeriod(array('date_start'=>'2026-09-01','date_end'=>'2026-09-30','period_source'=>'report')), 'incomplete movement dates'), 'Undated legacy evidence identifies its fallback');
+$service->codesEnabled = true;
+$automatic = renderPage('kreaeatsindex.php');
+verifyUi(str_contains($automatic, 'name="action" value="autosales"') && str_contains($automatic, 'fixture-csrf-token') && str_contains($automatic, 'ready for automatic matching'), 'Automatic action is scoped, protected and explains available matches');
 $user->canReconcile = false;
+verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="autosales"'), 'Read-only users cannot run automatic matching');
+$service->codesEnabled = false;
+
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="allocate"'), 'Read-only user cannot allocate');
 $user->canReconcile = true;
 $_GET = array();$service->populated=false;
@@ -129,4 +137,4 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'), $langs->transnoentities('
 if (isset($argv[1])) {
     file_put_contents($argv[1], '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KreaEats UI verification</title><style>body{font-family:Arial,sans-serif;margin:24px;background:#fafbfa}'.file_get_contents(dirname(__DIR__).'/css/kreaeats.css').'</style><body><p style="padding:12px;background:#fff1df">DESIGN VERIFICATION · FICTIONAL DATA · Production uses the same PHP views.</p>'.$populated.$detail.$import.'</body></html>');
 }
-echo "16 UI checks passed using rendered page controllers.\n";
+echo "18 UI checks passed using rendered page controllers.\n";

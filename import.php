@@ -47,6 +47,11 @@ if (!$stores) {
         $key = $result['state'] === 'imported' ? ($result['rows'] ? 'KreaEatsSyncDone' : 'KreaEatsNoMovements') : 'KreaEatsExport'.ucfirst($result['state']);
         print '<section class="ke-notice" role="status"><strong>'.kreaeatsText($key).'</strong> '.($result['state'] === 'imported' ? '<a href="'.kreaeatsUrl().'">'.kreaeatsText('KreaEatsOpenWorkspace').'</a>' : kreaeatsText('KreaEatsWaitHelp')).'</section>';
     }
+    if (isset($result['automatic_sales'])) {
+        $auto = $result['automatic_sales'];
+        print '<p class="ke-notice" role="status">'.kreaeatsEscape($langs->transnoentities($auto['skipped'] ? 'KreaEatsAutoNoPermission' : 'KreaEatsAutoResult', $auto['matched'])).'</p>';
+        if ($auto['failed']) { print '<p class="ke-alert">'.kreaeatsEscape($langs->transnoentities('KreaEatsAutoFailed', $auto['failed'])).'</p>'; }
+    }
     if ($storeId && isset($store)) {
         print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsFetchPeriod').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsSyncHelp').'</p><form method="post">';
         kreaeatsPostFields('sync');

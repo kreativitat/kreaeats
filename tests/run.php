@@ -231,6 +231,50 @@ try {
     $first=$service->settlements(0,0,'2027-01-01','2027-01-01');$second=$service->settlements(0,50,'2027-01-01','2027-01-01');
     check(count($first)===51 && count($second)===5 && count(array_unique(array_merge(array_column(array_slice($first,0,50),'rowid'),array_column($second,'rowid'))))===55,'Movement filtering happens before pagination with no missing groups');
     check($service->dashboard('2027-01-01','2027-01-01')['net']===55*1235,'Dashboard totals cover all filtered pages');
+    $autoSource=$new;$autoSource['meta']['id']='auto-sales';$autoSource['meta']['start_date']='2027-02-01';$autoSource['meta']['end_date']='2027-02-07';$autoSource['rows']=array();
+    foreach (array('AUTO-A','AUTO-B','AUTO-C','AUTO-D','AUTO-Z') as $code) {
+        $r=paymentFixture($uuid);$r['Order ID']='#'.$code;$r['Workflow ID']='workflow-'.$code;$r['Order Date']='2/1/27';$r['Payout reference ID']='AUTO-PAYOUT';$autoSource['rows'][]=$r;
+    }
+    $autoBatch=$service->import(1,$autoSource,$profile);$autoId=$service->settlements(0,0,'2027-02-01','2027-02-07')[0]['rowid'];
+    foreach (array(301=>'AUTO-A',302=>'AUTO-B',303=>'AUTO-B',304=>'AUTO-C',305=>'AUTO-Z') as $invoiceId=>$code) {
+        $amount=$invoiceId===304 ? '15.21' : '15.20';
+        sql("INSERT INTO ".MAIN_DB_PREFIX."facture VALUES ($invoiceId,42,'AUTO-$invoiceId','','',$amount,'2027-02-01',8,1,0,'EUR')");
+        $props=$db->escape(json_encode(array('store'=>2,'properties'=>array(74=>array(strtolower($code))))));
+        sql("INSERT INTO ".MAIN_DB_PREFIX."facture_extrafields (fk_object,zs_sale_properties) VALUES ($invoiceId,'$props')");
+    }
+    $plan=$service->automaticSalesPlan($autoId);
+    check(array_column($plan,'state')===array('ready','duplicate','amount','notfound','ready'),'Exact normalized code/date/amount plans; duplicates and differences remain open');
+    $conf->global->KREAEATS_UBER_PROPERTY_ID=88;
+    check($service->automaticSalesPlan($autoId)[1]['state']==='notfound','Only configured source property is eligible');
+    $conf->global->KREAEATS_UBER_PROPERTY_ID=74;$sourceEnabled=false;
+    check($service->automaticSales($autoId)===0 && count($service->links($autoId))===0,'Inactive DoliZSynch never uses Uber codes');
+    $sourceEnabled=true;
+    rejects(fn()=>$other->automaticSales($autoId),'KreaEatsNotFound');
+    $restricted->socid=0;
+    rejects(fn()=>$restrictedService->automaticSales($autoId),'KreaEatsForbidden');
+    class AutoFailureDb {
+        private $db;private $auditCount=0;
+        public function __construct($db){$this->db=$db;}
+        public function __call($name,$args){return $this->db->$name(...$args);}
+        public function query($sql){if(strpos($sql,'INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_audit')===0 && ++$this->auditCount===2){return false;}return $this->db->query($sql);}
+    }
+    $failing=new KreaEatsService(new AutoFailureDb($db),$user,42);
+    rejects(fn()=>$failing->automaticSales($autoId),'KreaEatsDatabaseError');
+    check(count($service->links($autoId))===0 && count($service->history($autoId))===0,'Second allocation failure rolls back all payout allocations and audit events');
+    $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.'facture ORDER BY rowid');$invoicesBefore=array();while($r=$db->fetch_array($q)){$invoicesBefore[]=$r;}
+    check($service->automaticSalesBatch($autoBatch)===array('matched'=>2,'failed'=>0,'skipped'=>false),'Import batch runs eligible matches');
+    check($service->automaticSales($autoId)===0 && count($service->links($autoId))===2,'Repeat execution is idempotent');
+    check($service->summary($service->settlement($autoId))['allocated']['sale']===3040,'Automatic matches allocate exact invoice totals only');
+    check(count($service->history($autoId))===2,'Each automatic association has audit evidence');
+    $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.'facture ORDER BY rowid');$invoicesAfter=array();while($r=$db->fetch_array($q)){$invoicesAfter[]=$r;}
+    check($invoicesBefore===$invoicesAfter,'Automatic matching leaves native invoices unchanged');
+    $autoLink=$service->links($autoId)[0];$service->unlink($autoId,$autoLink['rowid'],'Reviewed automatic association');
+    check($service->automaticSales($autoId)===0 && $service->automaticSalesPlan($autoId)[1]['state']==='manual','Removed automatic association is not recreated');
+    sql('UPDATE '.MAIN_DB_PREFIX.'facture SET total_ttc=15.21 WHERE rowid=305');
+    rejects(fn()=>$service->automaticSales($autoId),'KreaEatsAutoStale');
+    sql('UPDATE '.MAIN_DB_PREFIX.'facture SET total_ttc=15.20 WHERE rowid=305');
+    check($restrictedService->automaticSalesBatch($autoBatch)['skipped']===true,'Import-only users cannot auto allocate');
+    check($service->automaticSalesPeriod('2027-02-01','2027-02-07')['matched']===0,'Period rerun preserves completed and removed associations');
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();
