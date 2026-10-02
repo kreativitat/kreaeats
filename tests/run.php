@@ -100,6 +100,8 @@ try {
     require_once dirname(__DIR__,2).'/dolizsynch/class/zsinvoiceproperties.class.php';
     ZSInvoiceProperties::ensureExtraFields($db);
     ZSInvoiceProperties::ensureExtraFields($db);
+    $extra = new ExtraFields($db);
+    if ($extra->addExtraField('invoice_date_time','POS time','datetime',100,0,'facture') < 0) { throw new RuntimeException('Fixture POS time failed'); }
     check(true,'Native Uber extrafield compatibility and repeat migration');
     sql("INSERT INTO ".MAIN_DB_PREFIX."facture_extrafields (fk_object,zs_sale_properties) VALUES (11,'{\"store\":2,\"properties\":{\"74\":[\"order-1\"],\"88\":[\"other-platform\"]}}')");
     $uuid='11111111-1111-4111-8111-111111111111';
@@ -243,9 +245,9 @@ try {
         sql("INSERT INTO ".MAIN_DB_PREFIX."facture_extrafields (fk_object,zs_sale_properties) VALUES ($invoiceId,'$props')");
     }
     $plan=$service->automaticSalesPlan($autoId);
-    check(array_column($plan,'state')===array('ready','duplicate','amount','notfound','ready'),'Exact normalized code/date/amount plans; duplicates and differences remain open');
+    check(array_column($plan,'state')===array('ready','duplicate','amount','noapprox','ready'),'Exact normalized code/date/amount plans; duplicates and differences remain open');
     $conf->global->KREAEATS_UBER_PROPERTY_ID=88;
-    check($service->automaticSalesPlan($autoId)[1]['state']==='notfound','Only configured source property is eligible');
+    check(in_array($service->automaticSalesPlan($autoId)[1]['state'],array('suggested','ambiguous','noapprox'),true),'Only configured source property is eligible');
     $conf->global->KREAEATS_UBER_PROPERTY_ID=74;$sourceEnabled=false;
     check($service->automaticSales($autoId)===0 && count($service->links($autoId))===0,'Inactive DoliZSynch never uses Uber codes');
     $sourceEnabled=true;
@@ -314,6 +316,34 @@ try {
     sql("UPDATE ".MAIN_DB_PREFIX."bank SET amount=12.35 WHERE rowid=404");
     $bankLink=$service->links($bankId)[0];$service->unlink($bankId,$bankLink['rowid'],'Removed after receipt review');
     check($service->automaticBank($bankId)===0 && $service->automaticBankPlan($bankId)['state']==='manual','Removed bank associations stay removed');
+    $sourceEnabled=true;
+    $approxSource=$new;$approxSource['meta']['id']='approximate-sales';$approxSource['meta']['start_date']='2027-05-01';$approxSource['meta']['end_date']='2027-05-07';$approxSource['rows']=array();
+    foreach(array('APPROX-A'=>'20:15:00','APPROX-B'=>'21:15:00') as $code=>$time){$r=paymentFixture($uuid);$r['Order ID']=$code;$r['Workflow ID']=$code;$r['Order Date']='5/1/27';$r['Payout reference ID']='APPROX-PAYOUT';$r['Order Accept Time']=$time;$approxSource['rows'][]=$r;}
+    $approxBatch=$service->import(1,$approxSource,$profile);$approxId=$service->settlements(0,0,'2027-05-01','2027-05-07')[0]['rowid'];
+    foreach(array(601=>42,602=>42,603=>77) as $invoiceId=>$entity){sql("INSERT INTO ".MAIN_DB_PREFIX."facture VALUES ($invoiceId,$entity,'APPROX-$invoiceId','','',15.20,'2027-05-01',8,1,0,'EUR')");$time=$invoiceId===602?'21:13:00':'20:12:00';sql("INSERT INTO ".MAIN_DB_PREFIX."facture_extrafields (fk_object,invoice_date_time) VALUES ($invoiceId,'2027-05-01 $time')");}
+    $sourceEnabled=false;
+    $plan=$service->automaticSalesPlan($approxId);
+    check($plan[1]['state']==='ready' && $plan[1]['target']['rowid']==601 && $plan[2]['target']['rowid']==602,'Unique date/time/amount fallback works without source codes or DoliZSynch');
+    check($plan[1]['method']==='approximate' && count($plan[1]['suggestions'])===2,'Fallback exposes ranked alternatives with method and score');
+    rejects(fn()=>$other->automaticSales($approxId),'KreaEatsNotFound');
+    rejects(fn()=>$restrictedService->automaticSales($approxId),'KreaEatsForbidden');
+    $failingApprox=new KreaEatsService(new AutoFailureDb($db),$user,42);
+    rejects(fn()=>$failingApprox->automaticSales($approxId),'KreaEatsDatabaseError');
+    check(count($service->links($approxId))===0 && count($service->history($approxId))===0,'Fallback rolls back all allocations when the second audit fails');
+    $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.'facture ORDER BY rowid');$nativeBefore=array();while($r=$db->fetch_array($q))$nativeBefore[]=$r;
+    check($service->automaticSalesBatch($approxBatch)['matched']===2,'Import batch allocates clear fallback matches');
+    check($service->automaticSales($approxId)===0,'Fallback rerun is idempotent');
+    $summary=$service->summary($service->settlement($approxId));check($summary['allocated']['sale']===3040 && $summary['state']!=='stale','Fallback metadata does not mark unchanged native invoices stale');
+    $link=$service->links($approxId)[0];$snapshot=json_decode($link['snapshot_json'],true);
+    check($snapshot['_matching']['sale_time']==='2027-05-01 20:12:00' && $snapshot['_matching']['seconds']===180,'Fallback audit snapshot retains the original timestamp and time difference');
+    $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.'facture ORDER BY rowid');$nativeAfter=array();while($r=$db->fetch_array($q))$nativeAfter[]=$r;
+    check($nativeBefore===$nativeAfter,'Fallback does not change invoice financial records');
+    sql("UPDATE ".MAIN_DB_PREFIX."facture_extrafields SET invoice_date_time='2027-05-01 20:13:00' WHERE fk_object=601");
+    check($service->summary($service->settlement($approxId))['state']==='stale','Changed POS timestamp invalidates approximate evidence');
+    rejects(fn()=>$service->automaticSales($approxId),'KreaEatsAutoStale');
+    sql("UPDATE ".MAIN_DB_PREFIX."facture_extrafields SET invoice_date_time='2027-05-01 20:12:00' WHERE fk_object=601");
+    $service->unlink($approxId,$link['rowid'],'Review approximate association');
+    check($service->automaticSales($approxId)===0 && $service->automaticSalesPlan($approxId)[1]['state']==='manual','Removed approximate association stays removed');
     $sourceEnabled=true;
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {

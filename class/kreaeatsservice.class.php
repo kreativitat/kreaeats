@@ -7,6 +7,7 @@
  */
 require_once __DIR__.'/kreaeatsreport.class.php';
 require_once __DIR__.'/kreaeatsautomatch.class.php';
+require_once __DIR__.'/kreaeatsapproxmatch.class.php';
 require_once __DIR__.'/kreaeatsautobank.class.php';
 
 /** Transactional evidence allocations. Never writes native accounting or bank records. */
@@ -17,6 +18,7 @@ class KreaEatsService
     private $entity;
     private $uberField = null;
     private $settlementIndex = null;
+    private $saleTimeField = null;
 
     public function __construct($db, $user, $entity)
     {
@@ -382,7 +384,11 @@ class KreaEatsService
             $allocated[$link['kind']] += (int) $link['amount'];
             try {
                 $current = $this->candidates($link['kind'], $store, '', $link['fk_target']);
-                if (!$current || json_decode($link['snapshot_json'], true) !== $current[0]) {
+                $snapshot = json_decode($link['snapshot_json'], true);
+                $matching = $snapshot['_matching'] ?? null;
+                unset($snapshot['_matching']);
+                if ($matching !== null && ($this->saleTimes(array((int) $link['fk_target']))[$link['fk_target']] ?? '') !== $matching['sale_time']) { $stale = true; }
+                if (!$current || $snapshot !== $current[0]) {
                     $stale = true;
                 }
             } catch (RuntimeException $e) {
@@ -403,7 +409,7 @@ class KreaEatsService
         });
     }
 
-    private function allocateLocked($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow, $requestKey)
+    private function allocateLocked($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow, $requestKey, $matching = null)
     {
         $s = $this->settlement($id, true);
         $batch = $this->rows('SELECT superseded_by FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND rowid='.(int) $s['fk_batch'].' FOR UPDATE');
@@ -441,6 +447,11 @@ class KreaEatsService
                 throw new RuntimeException('KreaEatsOverAllocated');
             }
         }
+        if ($matching !== null) {
+            $currentTime = $this->saleTimes(array((int) $targetId), true)[$targetId] ?? '';
+            if ($kind !== 'sale' || $currentTime === '' || $currentTime !== $matching['sale_time']) { throw new RuntimeException('KreaEatsTargetChanged'); }
+            $target['_matching'] = $matching;
+        }
         $capacity = KreaEatsReport::nativeCents($target['amount']);
         $used = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_target='.(int) $targetId.' AND active=1 FOR UPDATE');
         $allocated = $this->rows('SELECT COALESCE(SUM(amount),0) as amount FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_settlement='.(int) $id.' AND active=1 FOR UPDATE');
@@ -461,29 +472,50 @@ class KreaEatsService
         if ((int) $batch['superseded_by']) { throw new RuntimeException('KreaEatsArchivedReport'); }
         $evidence = json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
         $period = KreaEatsReport::movementPeriod($evidence, $batch['date_start'], $batch['date_end']);
-        $candidates = array(); $sourceCounts = array();
+        $candidates = array(); $sourceCounts = array(); $allRows = array();
         $enabled = $this->usesUberCodes();
-        if ($enabled) {
-            // Include every eligible coded invoice, not just the first candidate page.
-            for ($offset = 0; ; $offset += 50) {
-                $page = $this->candidates('sale', $store, '', 0, $lock, array('start'=>$period['date_start'], 'end'=>$period['date_end'], 'offset'=>$offset, 'coded_only'=>true));
-                foreach (array_slice($page, 0, 50) as $candidate) {
-                    $candidate['available'] = $this->availableAmount('sale', $candidate['rowid'], $candidate['amount']);
-                    $candidates[] = $candidate;
-                }
-                if (count($page) < 51) { break; }
+        $start = date('Y-m-d', strtotime($period['date_start'].' -1 day'));
+        $end = date('Y-m-d', strtotime($period['date_end'].' +1 day'));
+        for ($offset = 0; ; $offset += 50) {
+            $page = $this->candidates('sale', $store, '', 0, $lock, array('start'=>$start, 'end'=>$end, 'offset'=>$offset));
+            $times = $this->saleTimes(array_column(array_slice($page, 0, 50), 'rowid'), $lock);
+            foreach (array_slice($page, 0, 50) as $candidate) {
+                $candidate['available'] = $this->availableAmount('sale', $candidate['rowid'], $candidate['amount']);
+                $candidate['sale_time'] = $times[$candidate['rowid']] ?? '';
+                $candidates[] = $candidate;
             }
-            // A repeated short order code/date in another active payout is ambiguous too.
-            $sources = $this->rows('SELECT s.evidence_json FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND s.fk_store='.(int) $store['rowid'].' AND b.superseded_by=0');
-            foreach ($sources as $source) {
-                foreach (json_decode($source['evidence_json'], true, 32, JSON_THROW_ON_ERROR) as $row) {
-                    $key = KreaEatsAutoMatch::sourceKey($row);
-                    if ($key !== '' && (int) $row['gross'] !== 0) { $sourceCounts[$key] = ($sourceCounts[$key] ?? 0) + 1; }
-                }
+            if (count($page) < 51) { break; }
+        }
+        // Competing Uber orders in any active payout of this company can claim the same native sale.
+        $sources = $this->rows('SELECT s.rowid,s.fk_store,s.evidence_json FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND b.superseded_by=0');
+        foreach ($sources as $source) {
+            foreach (json_decode($source['evidence_json'], true, 32, JSON_THROW_ON_ERROR) as $row) {
+                $row['_uid'] = $source['rowid'].':'.$row['source_row'];
+                $allRows[] = $row;
+                $key = KreaEatsAutoMatch::sourceKey($row);
+                if ((int) $source['fk_store'] === (int) $store['rowid'] && $key !== '' && (int) $row['gross'] !== 0) { $sourceCounts[$key] = ($sourceCounts[$key] ?? 0) + 1; }
             }
         }
+        foreach ($evidence as &$row) { $row['_uid'] = $id.':'.$row['source_row']; }
+        unset($row);
         $links = $this->rows('SELECT kind,source_row,amount,active FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id);
-        return KreaEatsAutoMatch::plan($evidence, $candidates, $links, $sourceCounts, $enabled);
+        $strict = KreaEatsAutoMatch::plan($evidence, $candidates, $links, $sourceCounts, $enabled);
+        return KreaEatsApproxMatch::plan($evidence, $candidates, $strict, $allRows, $enabled);
+    }
+
+    /** Optional original POS clock, never the invoice import/creation timestamp. */
+    private function saleTimes(array $ids, $lock = false)
+    {
+        if (!$ids) { return array(); }
+        if ($this->saleTimeField === null) {
+            require_once DOL_DOCUMENT_ROOT.'/core/class/extrafields.class.php';
+            $fields = new ExtraFields($this->db);
+            if ($fields->fetch_name_optionals_label('facture') < 0) { throw new RuntimeException('KreaEatsDatabaseError'); }
+            $this->saleTimeField = ($fields->attributes['facture']['type']['invoice_date_time'] ?? '') === 'datetime';
+        }
+        if (!$this->saleTimeField) { return array(); }
+        $rows = $this->rows('SELECT f.rowid,ef.invoice_date_time FROM '.MAIN_DB_PREFIX.'facture f JOIN '.MAIN_DB_PREFIX.'facture_extrafields ef ON ef.fk_object=f.rowid WHERE f.entity='.$this->entity.' AND f.rowid IN ('.implode(',', array_map('intval', $ids)).')'.($lock ? ' FOR UPDATE' : ''));
+        return array_column($rows, 'invoice_date_time', 'rowid');
     }
 
     public function automaticSales($id)
@@ -498,10 +530,12 @@ class KreaEatsService
             $matched = 0;
             foreach ($plan as $item) {
                 if ($item['state'] !== 'ready') { continue; }
-                $target = $item['target']; unset($target['available']);
-                $reason = 'Automatic sale match: unique configured Uber code, invoice date and exact total.';
+                $target = $item['target'];
+                $matching = ($item['method'] ?? '') === 'approximate' ? array('method'=>'date_time_amount_v1', 'sale_time'=>$target['sale_time'], 'score'=>$item['score'], 'seconds'=>$item['seconds']) : null;
+                unset($target['available'], $target['sale_time']);
+                $reason = $matching ? 'Automatic approximate sale match: exact amount, original POS time within 15 minutes, mutual best match with score lead >=10; score '.$item['score'].', time difference '.$item['seconds'].' seconds.' : 'Automatic sale match: unique configured Uber code, invoice date and exact total.';
                 $key = substr(hash('sha256', 'auto-sale-v1|'.$this->entity.'|'.$id.'|'.$item['source_row'].'|'.$target['rowid']), 0, 32);
-                $this->allocateLocked($id, 'sale', $target['rowid'], $item['amount'], $reason, hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), $item['source_row'], $key);
+                $this->allocateLocked($id, 'sale', $target['rowid'], $item['amount'], $reason, hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), $item['source_row'], $key, $matching);
                 $matched++;
             }
             return $matched;

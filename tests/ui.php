@@ -45,9 +45,18 @@ class UiService {
     public function links($id) { return array(); }
     public function history($id) { return array(); }
     public $codesEnabled = false;
+    public $approximate = false;
     public function usesUberCodes() { return $this->codesEnabled; }
     public function automaticBankPlan($id) { return array('state'=>'notfound'); }
-    public function automaticSalesPlan($id) { return $this->codesEnabled ? array(1=>array('state'=>'ready')) : array(); }
+    public function automaticSalesPlan($id) {
+        if ($this->approximate) {
+            $target=array('rowid'=>11,'ref'=>'Suggested <sale>','external_ref'=>'','document_date'=>'2026-09-01','sale_time'=>'2026-09-01 20:00:00','amount'=>'15.20','available'=>1520);
+            $match=array('score'=>95,'seconds'=>600,'difference'=>0,'target'=>$target);
+            return array(1=>array('state'=>'suggested','method'=>'approximate','suggestions'=>array($match)));
+        }
+        return $this->codesEnabled ? array(1=>array('state'=>'ready')) : array();
+    }
+
     public function candidates(...$args) { return array(array('rowid'=>31,'ref'=>'Uber transfer <demo>','external_ref'=>'PAY-DEMO','document_date'=>'2026-09-08','amount'=>'12.35')); }
     public function availableAmount($kind,$id,$amount) { return 1235; }
 
@@ -120,6 +129,13 @@ verifyUi(str_contains(KreaEatsView::movementPeriod(array('date_start'=>'2026-09-
 $service->codesEnabled = true;
 $automatic = renderPage('kreaeatsindex.php');
 verifyUi(str_contains($automatic, 'name="action" value="autosales"') && str_contains($automatic, 'fixture-csrf-token') && str_contains($automatic, 'ready for automatic matching'), 'Automatic action is scoped, protected and explains available matches');
+$service->approximate=true;$service->codesEnabled=false;$_GET=array('id'=>1,'kind'=>'sale','orderrow'=>1);
+$approximatePage=renderPage('kreaeatsindex.php');
+verifyUi(str_contains($approximatePage,'Suggested sales for this order') && str_contains($approximatePage,'95/100') && str_contains($approximatePage,'10 min'),'Fallback suggestions expose score and timing without a code');
+verifyUi(str_contains($approximatePage,'Suggested &lt;sale&gt;') && str_contains($approximatePage,'value="15.20"') && str_contains($approximatePage,'fixture-csrf-token'),'Suggestion confirmation is escaped, exact and CSRF protected');
+$_GET=array();
+verifyUi(str_contains(renderPage('kreaeatsindex.php'),'name="action" value="autosales"'),'Period fallback stays available without DoliZSynch codes');
+$service->approximate=false;$_GET=array('id'=>1,'kind'=>'sale');
 $user->canReconcile = false;
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="autosales"'), 'Read-only users cannot run automatic matching');
 $service->codesEnabled = false;
@@ -140,4 +156,4 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'), $langs->transnoentities('
 if (isset($argv[1])) {
     file_put_contents($argv[1], '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KreaEats UI verification</title><style>body{font-family:Arial,sans-serif;margin:24px;background:#fafbfa}'.file_get_contents(dirname(__DIR__).'/css/kreaeats.css').'</style><body><p style="padding:12px;background:#fff1df">DESIGN VERIFICATION · FICTIONAL DATA · Production uses the same PHP views.</p>'.$populated.$detail.$import.'</body></html>');
 }
-echo "20 UI checks passed using rendered page controllers.\n";
+echo "23 UI checks passed using rendered page controllers.\n";

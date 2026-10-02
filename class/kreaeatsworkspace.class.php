@@ -72,8 +72,7 @@ class KreaEatsWorkspace
     {
         print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsAutoTitle').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsAutoHelp').'</p>';
         if (!$this->service->usesUberCodes()) {
-            print '<p class="ke-notice">'.kreaeatsText('KreaEatsAutoDisabled').'</p></section>';
-            return;
+            print '<p class="ke-notice">'.kreaeatsText('KreaEatsAutoDisabled').'</p>';
         }
         if ($id) {
             $counts = array('matched'=>0, 'ready'=>0, 'review'=>0);
@@ -146,7 +145,7 @@ class KreaEatsWorkspace
             print '<a class="ke-match-card'.($type === $kind ? ' is-selected' : '').'" href="'.kreaeatsUrl(array('id'=>$id, 'kind'=>$type)).'#matches"><span>'.kreaeatsText('KreaEatsMatch'.ucfirst($type)).'</span><strong>'.kreaeatsMoney($matched).' <small>/ '.kreaeatsMoney($expected).'</small></strong><div class="ke-meter"><span style="width:'.($expected > 0 ? min(100, max(0, (int) ($matched * 100 / $expected))) : 0).'%"></span></div><small>'.kreaeatsText($remaining ? 'KreaEatsRemaining' : 'KreaEatsComplete').($remaining ? ' '.kreaeatsMoney($remaining) : '').'</small></a>';
         }
         print '</section>';
-        if ($canEdit) { $this->matching($s, $store, $period, $summary, $kind, $selected); }
+        if ($canEdit) { $this->matching($s, $store, $period, $summary, $kind, $selected, $autoPlan[$sourceRow] ?? array()); }
         $this->links($id, $store, $canEdit);
         $this->orders($s, $rows, $canEdit, $autoPlan);
         $this->breakdown($rows);
@@ -157,7 +156,7 @@ class KreaEatsWorkspace
         print '</table><details><summary>'.kreaeatsText('KreaEatsProvenance').'</summary><pre>'.kreaeatsEscape(json_encode($batch, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)).'</pre></details></details></section>';
     }
 
-    private function matching(array $s, array $store, array $period, array $summary, $kind, $selected)
+    private function matching(array $s, array $store, array $period, array $summary, $kind, $selected, array $suggestionPlan = array())
     {
         $id = (int) $s['rowid'];
         $sourceRow = $selected ? (int) $selected['source_row'] : 0;
@@ -171,8 +170,9 @@ class KreaEatsWorkspace
         print '<section class="ke-panel" id="matches"><h2>'.kreaeatsText('KreaEatsMatch'.ucfirst($kind)).'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsMatchHelp'.ucfirst($kind)).'</p>';
         if ($selected) { print '<p class="ke-notice">'.kreaeatsText('KreaEatsOrderReference').' '.kreaeatsEscape($selected['order_ref']).' · '.kreaeatsMoney($selected['gross']).' <a href="'.kreaeatsUrl(array('id'=>$id,'kind'=>'sale')).'">'.kreaeatsText('KreaEatsGroupedMode').'</a></p>'; }
         if (!$remaining) { print '<p class="ke-good">'.kreaeatsText($expected >= 0 ? 'KreaEatsNothingToMatch' : 'KreaEatsRefundReview').'</p></section>'; return; }
+        if ($selected && !empty($suggestionPlan['suggestions'])) { $this->suggestions($s, $selected, $suggestionPlan); }
         $search = substr(GETPOST('search', 'alphanohtml'), 0, 100);
-        if ($selected && !$search && $this->service->usesUberCodes()) { $search = $selected['order_ref']; }
+        if ($selected && !$search && $this->service->usesUberCodes() && empty($suggestionPlan['suggestions'])) { $search = $selected['order_ref']; }
         $from = GETPOST('from', 'alphanohtml') ?: $period['date_start'];
         $to = GETPOST('to', 'alphanohtml') ?: ($kind === 'sale' ? $period['date_end'] : date('Y-m-d', strtotime($period['date_end'].' +45 days')));
         KreaEatsReport::date($from); KreaEatsReport::date($to);
@@ -206,6 +206,23 @@ class KreaEatsWorkspace
         print '</tbody></table></div>';
         $this->pagination($params, $page, $next, 'candidatepage');
         print '<p class="ke-muted">'.kreaeatsText('KreaEatsManualConfirmHelp').'</p></section>';
+    }
+
+    private function suggestions(array $s, array $source, array $plan)
+    {
+        print '<h3>'.kreaeatsText('KreaEatsApproxSuggestions').'</h3><p class="ke-muted">'.kreaeatsText('KreaEatsApproxHelp').'</p><table><thead><tr><th>'.kreaeatsText('Ref').'</th><th>'.kreaeatsText('KreaEatsApproxEvidence').'</th><th>'.kreaeatsText('KreaEatsActions').'</th></tr></thead><tbody>';
+        foreach ($plan['suggestions'] as $match) {
+            $target = $match['target'];
+            print '<tr><td>'.$this->targetLink('sale', $target['rowid'], $target['ref']).'<span class="ke-sub">'.kreaeatsEscape($target['sale_time'] ?: $target['document_date']).'</span></td><td>'.kreaeatsMoney(KreaEatsReport::nativeCents($target['amount'])).' · '.kreaeatsText('KreaEatsApproxScore').' '.(int) $match['score'].'/100<span class="ke-sub">'.kreaeatsText('KreaEatsApproxTime').' '.($match['seconds'] === null ? kreaeatsText('KreaEatsApproxMissingTime') : (int) round($match['seconds'] / 60).' min').' · '.kreaeatsText('KreaEatsApproxDifference').' '.kreaeatsMoney($match['difference']).'</span></td><td>';
+            // Different totals need explicit partial/grouped review in the normal candidate list.
+            if ($match['difference'] === 0) {
+                unset($target['available'], $target['sale_time']);
+                print '<form method="post">'; kreaeatsPostFields('allocate', $s['rowid']);
+                print '<input type="hidden" name="kind" value="sale"><input type="hidden" name="target" value="'.(int) $target['rowid'].'"><input type="hidden" name="orderrow" value="'.(int) $source['source_row'].'"><input type="hidden" name="request_key" value="'.bin2hex(random_bytes(16)).'"><input type="hidden" name="snapshot" value="'.hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)).'"><input type="hidden" name="amount" value="'.KreaEatsReport::money($source['gross']).'"><input type="hidden" name="reason" value="'.kreaeatsText('KreaEatsApproxConfirmed').'"><button>'.kreaeatsText('KreaEatsConfirmMatch').'</button></form>';
+            } else { print kreaeatsText('KreaEatsApproxAmountReview'); }
+            print '</td></tr>';
+        }
+        print '</tbody></table>';
     }
 
     private function targetLink($kind, $id, $label)
@@ -245,7 +262,8 @@ class KreaEatsWorkspace
             print '<tr><td>'.kreaeatsEscape($row['order_ref'] ?: ($row['raw']['Other payments description'] ?? '—')).'</td><td>'.(!empty($row['order_date']) ? kreaeatsEscape(date('d/m/Y', strtotime($row['order_date']))) : '—').'</td>';
             foreach (array('gross','fees','net') as $field) { print '<td class="ke-number">'.kreaeatsMoney($row[$field]).'</td>'; }
             print '<td>';
-            if (isset($autoPlan[$row['source_row']]) && $row['gross'] > 0) { print '<span class="ke-sub">'.kreaeatsText('KreaEatsAuto'.ucfirst($autoPlan[$row['source_row']]['state'])).'</span>'; }
+            if (($autoPlan[$row['source_row']]['method'] ?? '') === 'approximate') { print '<span class="ke-sub">'.kreaeatsText('KreaEatsApproxMethod').'</span>'; }
+            if (isset($autoPlan[$row['source_row']]) && $row['gross'] > 0) { print '<span class="ke-sub">'.kreaeatsText(($autoPlan[$row['source_row']]['state'] === 'ready' && ($autoPlan[$row['source_row']]['method'] ?? '') === 'approximate') ? 'KreaEatsApproxReady' : 'KreaEatsAuto'.ucfirst($autoPlan[$row['source_row']]['state'])).'</span>'; }
             if ($row['gross'] > 0 && $canEdit) {
                 print '<a href="'.kreaeatsUrl(array('id'=>$s['rowid'],'kind'=>'sale','orderrow'=>$row['source_row'])).'#matches">'.kreaeatsText(($used[$row['source_row']] ?? 0) === $row['gross'] ? 'KreaEatsComplete' : 'KreaEatsMatchOrder').'</a>';
             } elseif ($row['gross'] < 0) { print '<span class="ke-warning">'.kreaeatsText('KreaEatsRefundReview').'</span>'; }
