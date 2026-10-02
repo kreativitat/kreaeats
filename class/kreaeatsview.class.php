@@ -9,6 +9,8 @@
 /** Shared display helpers for the native business workspace. */
 class KreaEatsView
 {
+    private const STATES = array('pending', 'review', 'investigate', 'matched', 'explained', 'stale', 'archived');
+
     public static function period($start, $end)
     {
         return kreaeatsEscape(date('d/m/Y', strtotime($start)).' — '.date('d/m/Y', strtotime($end)));
@@ -22,8 +24,16 @@ class KreaEatsView
 
     public static function status($state)
     {
-        $allowed = array('pending', 'review', 'investigate', 'matched', 'explained', 'stale', 'archived');
-        $state = in_array($state, $allowed, true) ? $state : 'review';
+        $state = in_array($state, self::STATES, true) ? $state : 'review';
         return '<span class="ke-status ke-'.$state.'">'.kreaeatsText('KreaEatsState'.ucfirst($state)).'</span>';
+    }
+
+    public static function statusHelp()
+    {
+        $html = '<details class="ke-panel ke-state-help"><summary>'.kreaeatsText('KreaEatsStateHelpTitle').'</summary><dl>';
+        foreach (self::STATES as $state) {
+            $html .= '<dt>'.self::status($state).'</dt><dd>'.kreaeatsText('KreaEatsStateHelp'.ucfirst($state)).'</dd>';
+        }
+        return $html.'</dl><p>'.kreaeatsText('KreaEatsProgressHelp').'</p><p class="ke-muted">'.kreaeatsText('KreaEatsStateHelpEvidenceOnly').'</p></details>';
     }
 }

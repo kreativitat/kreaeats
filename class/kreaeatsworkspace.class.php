@@ -36,6 +36,7 @@ class KreaEatsWorkspace
             print '<article><span>'.kreaeatsText($card[0]).'</span><strong>'.kreaeatsMoney($card[1]).'</strong><small>'.kreaeatsText($card[2]).'</small></article>';
         }
         print '</section><p class="ke-muted">'.kreaeatsText('KreaEatsPeriodHelp').'</p>';
+        print KreaEatsView::statusHelp();
         $rows = $this->service->settlements(0, $page * 50, $start, $end);
         $next = count($rows) > 50;
         $this->pagination($params, $page, $next);
@@ -87,6 +88,7 @@ class KreaEatsWorkspace
         $archived = (int) $batch['superseded_by'] > 0;
         $canEdit = !$archived && $this->user->hasRight('kreaeats', 'reconcile');
         print '<a href="'.kreaeatsUrl().'">← '.kreaeatsText('KreaEatsAllSettlements').'</a><div class="ke-heading"><div><h2>'.KreaEatsView::movementPeriod($period).'</h2><p class="ke-muted">'.kreaeatsEscape($store['label']).' · '.count($rows).' '.kreaeatsText('KreaEatsReportLines').'</p></div>'.KreaEatsView::status($archived ? 'archived' : $summary['state']).'</div>';
+        print KreaEatsView::statusHelp();
         if ($s['payout_ref'] === '') { print '<p class="ke-notice">'.kreaeatsText('KreaEatsPendingHelp').'</p>'; }
         $difference = (int) $s['gross'] + (int) $s['fees'] + (int) $s['adjustments'] - (int) $s['net'];
         print '<section class="ke-waterfall">';

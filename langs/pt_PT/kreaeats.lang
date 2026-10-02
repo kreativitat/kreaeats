@@ -201,3 +201,14 @@ KreaEatsStateArchived=Versão arquivada
 KreaEatsShowOtherReceipts=Mostrar também recebimentos com outros valores
 KreaEatsActions=Ações
 KreaEatsReportPeriodFallback=Período do relatório · datas dos movimentos incompletas
+
+KreaEatsStateHelpTitle=O que significam os estados?
+KreaEatsStateHelpPending=O relatório Uber importado ainda não tem uma referência de pagamento. Isto não significa necessariamente que o pagamento esteja em atraso.
+KreaEatsStateHelpReview=A Uber identifica um pagamento, mas ainda falta associar vendas, faturas da Uber ou o recebimento bancário.
+KreaEatsStateHelpInvestigate=Existe uma diferença nos cálculos, uma venda negativa ou um reembolso a rever, ou um acerto que precisa de justificação. Isto não significa automaticamente que haja dinheiro em falta.
+KreaEatsStateHelpMatched=As vendas, os encargos e o recebimento bancário estão totalmente associados e os valores conferem.
+KreaEatsStateHelpExplained=Todos os valores estão associados e foi guardada uma justificação para uma diferença ou um acerto que exigia revisão.
+KreaEatsStateHelpStale=Um documento ou movimento bancário anteriormente associado foi alterado ou deixou de estar disponível. Reveja a associação.
+KreaEatsStateHelpArchived=Esta versão foi substituída por um relatório importado mais recente. Continua disponível como comprovativo histórico.
+KreaEatsProgressHelp=Vendas · Fatura Uber · Banco: ○ indica uma etapa por concluir ou rever; ✓ indica que o valor esperado está totalmente associado e não há diferenças a investigar nem comprovativos alterados.
+KreaEatsStateHelpEvidenceOnly=A conciliação regista a verificação no KreaEats. Não cria pagamentos nem marca as faturas do Dolibarr como pagas.

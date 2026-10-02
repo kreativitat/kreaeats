@@ -202,3 +202,14 @@ KreaEatsStateArchived=Archived version
 KreaEatsShowOtherReceipts=Also show receipts with other amounts
 KreaEatsActions=Actions
 KreaEatsReportPeriodFallback=Report range · incomplete movement dates
+
+KreaEatsStateHelpTitle=What do the states mean?
+KreaEatsStateHelpPending=The imported Uber report has no payout reference yet. This does not necessarily mean the payment is overdue.
+KreaEatsStateHelpReview=Uber identifies a payout, but sales, Uber supplier invoices or the bank receipt still need matching.
+KreaEatsStateHelpInvestigate=There is an arithmetic discrepancy, a negative sale or refund requiring review, or an adjustment needing an explanation. This does not automatically mean money is missing.
+KreaEatsStateHelpMatched=Sales, fees and the bank receipt are fully matched, and the figures balance.
+KreaEatsStateHelpExplained=All amounts are matched, with a saved explanation for a difference or adjustment requiring review.
+KreaEatsStateHelpStale=A previously matched document or bank movement changed or became unavailable. Check its match again.
+KreaEatsStateHelpArchived=A newer imported report replaced this version. It remains available as historical evidence.
+KreaEatsProgressHelp=Sales · Uber invoice · Bank: ○ means the step still needs completion or review; ✓ means the expected amount is fully matched and there is no discrepancy requiring investigation or changed evidence.
+KreaEatsStateHelpEvidenceOnly=Reconciliation records verification within KreaEats. It does not create payments or mark Dolibarr invoices as paid.
