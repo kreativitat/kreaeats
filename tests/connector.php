@@ -73,6 +73,9 @@ try {
     fails(fn()=>$client->section('report-one','section-one','fixture-store'), 'KreaEatsReportChanged');
     $client->queue=$queue; $client->queue[0][1]['entity']=43;
     fails(fn()=>$client->section('report-one','section-one','fixture-store'), 'KreaEatsReportNotReady');
+    $empty=$page; $empty['total_rows']=0; $empty['rows']=array();
+    $client->queue=array(array('/reports/report-one',$meta),array('/reports/report-one/sections/section-one/rows?offset=0&limit=200',$empty),array('/reports/report-one',$meta));
+    verify($client->section('report-one','section-one','fixture-store')['rows']===array());
     echo "$checks connector contract checks passed; no network calls.\n";
 } finally {
     unlink($path);

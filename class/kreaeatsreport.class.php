@@ -68,6 +68,10 @@ class KreaEatsReport
 
     public static function normalize(array $columns, array $rows, array $mapping)
     {
+        if (isset($mapping['profile'])) {
+            require_once __DIR__.'/kreaeatspayment.class.php';
+            return KreaEatsPayment::normalize($columns, $rows, $mapping);
+        }
         if (!$rows || count($rows) > 10000 || count(array_unique($columns)) !== count($columns)) {
             throw new RuntimeException('KreaEatsInvalidReport');
         }
@@ -127,11 +131,24 @@ class KreaEatsReport
             return 'pending';
         }
         $difference = $s['gross'] + $s['fees'] + $s['adjustments'] - $s['net'];
+        $rowDifference = false;
+        foreach (json_decode($s['evidence_json'] ?? '[]', true) ?: array() as $row) {
+            if (!empty($row['difference']) || ($row['gross'] ?? 0) < 0) { $rowDifference = true; }
+        }
+        if ($rowDifference) { return 'investigate'; }
         $covered = ($allocated['sale'] === (int) $s['gross'] && $allocated['fee'] === -(int) $s['fees'] && $allocated['bank'] === (int) $s['net']);
         if (!$covered) {
             return $difference !== 0 ? 'investigate' : 'review';
         }
-        if ($difference !== 0 || (int) $s['adjustments'] !== 0) {
+        $explainedBySource = false;
+        if (!empty($s['evidence_json'])) {
+            $evidence = json_decode($s['evidence_json'], true);
+            $explainedBySource = !empty($evidence);
+            foreach ($evidence ?: array() as $row) {
+                if (($row['profile'] ?? '') !== 'uber-payment-eur-v1' || !isset($row['difference']) || $row['difference'] !== 0 || !empty($row['components']['Other payments (incl VAT)'])) { $explainedBySource = false; }
+            }
+        }
+        if ($difference !== 0 || ((int) $s['adjustments'] !== 0 && !$explainedBySource)) {
             return !empty($s['review_note']) ? 'explained' : 'investigate';
         }
         return 'matched';

@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS llx_kreaeats_batch (
  date_start date NOT NULL,
  date_end date NOT NULL,
  mapping_json text NOT NULL,
+ superseded_by integer NOT NULL DEFAULT 0,
  fk_user_author integer NOT NULL,
  datec datetime NOT NULL,
  UNIQUE KEY uk_ke_batch (entity, report_id, section_id),

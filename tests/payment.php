@@ -1,0 +1,37 @@
+<?php
+/* Copyright (C) 2026 Kreativität Works <mail@kreativitat.com>
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License,
+ * or (at your option) any later version.
+ */
+
+if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
+require_once dirname(__DIR__).'/class/kreaeatsreport.class.php';
+require __DIR__.'/payment-fixture.php';
+$checks=0;
+function testPayment($ok) { global $checks; if (!$ok) { throw new RuntimeException('Payment assertion failed #'.($checks + 1)); } $checks++; }
+function failPayment($call, $key) { try {$call();} catch (RuntimeException $e) {testPayment($e->getMessage()===$key);return;} throw new RuntimeException('Expected '.$key); }
+$row=paymentFixture();$map=KreaEatsPayment::mapping($row['Store UUID']);$cols=KreaEatsPayment::COLUMNS;
+$normalize=fn($r)=>KreaEatsReport::normalize($cols,$r,$map);
+$g=$normalize(array($row))[0];
+testPayment($g['gross']===1520 && $g['fees']===-360 && $g['adjustments']===75 && $g['net']===1235);
+testPayment($g['rows'][0]['difference']===0 && $g['rows'][0]['order_date']==='2026-09-01');
+testPayment($normalize(array())===array());
+failPayment(fn()=>$normalize(array($row,$row)), 'KreaEatsDuplicateRow');
+$bad=$row;$bad['Currency Code']='USD';failPayment(fn()=>$normalize(array($bad)), 'KreaEatsInvalidStore');
+$bad=$row;$bad['Store UUID']='foreign';failPayment(fn()=>$normalize(array($bad)), 'KreaEatsInvalidStore');
+$bad=$row;$bad['Offer Redemption Fee']='';failPayment(fn()=>$normalize(array($bad)), 'KreaEatsInvalidAmount');
+$bad=$row;$bad['Total payout']='12.34';testPayment($normalize(array($bad))[0]['rows'][0]['difference']===1);
+$bad=$row;$bad['Order Date']='2/30/26';failPayment(fn()=>$normalize(array($bad)), 'KreaEatsInvalidDate');
+$bad=$row;$bad['Payout reference ID']='';$bad['Payout Date']='';$pending=$normalize(array($bad))[0];
+testPayment(KreaEatsReport::status($pending,array('sale'=>0,'fee'=>0,'bank'=>0))==='pending');
+$badcols=$cols;$badcols[0]='Renamed order';failPayment(fn()=>KreaEatsReport::normalize($badcols,array(),$map),'KreaEatsUnknownSchema');
+$reversed=array_reverse($row,true);testPayment(KreaEatsReport::normalize(array_keys($reversed),array($reversed),$map)[0]['net']===1235);
+$bad=$row;$bad['Total Order (incl VAT)']='-1.00';testPayment($normalize(array($bad))[0]['gross']===-100);
+$s=$g+array('evidence_json'=>json_encode($g['rows']),'review_note'=>'');$covered=array('sale'=>1520,'fee'=>360,'bank'=>1235);
+testPayment(KreaEatsReport::status($s,$covered)==='investigate');
+$s['review_note']='Reviewed other adjustment';testPayment(KreaEatsReport::status($s,$covered)==='explained');
+$row['Other payments (incl VAT)']='0';$row['Total payout']='12.60';$g=$normalize(array($row))[0];$s=$g+array('evidence_json'=>json_encode($g['rows']),'review_note'=>'');
+testPayment(KreaEatsReport::status($s,array('sale'=>1520,'fee'=>360,'bank'=>1260))==='matched');
+echo "$checks payment profile checks passed.\n";

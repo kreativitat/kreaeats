@@ -177,6 +177,30 @@ try {
     $restricted->socid=8;
     rejects(fn()=>new KreaEatsService($db,$restricted,42),'KreaEatsForbidden');
     foreach ($nativeBefore as $table=>$expected) { $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.$table); $actual=array(); while($r=$db->fetch_array($q)){$actual[]=$r;} check($actual===$expected,'Native '.$table.' unchanged'); }
+    require __DIR__.'/payment-fixture.php';
+    require dirname(__DIR__).'/class/kreaeatsupgrade.class.php';
+    sql('ALTER TABLE '.MAIN_DB_PREFIX.'kreaeats_batch DROP COLUMN superseded_by');
+    check(KreaEatsUpgrade::run($db)===1 && KreaEatsUpgrade::run($db)===1,'Upgrade from old schema is repeatable');
+    $new=$source; $new['meta']['id']='business-1'; $new['meta']['start_date']='2026-10-01'; $new['meta']['end_date']='2026-10-07';
+    $new['columns']=KreaEatsPayment::COLUMNS; $new['rows']=array(paymentFixture($uuid)); $new['rows'][0]['Order Date']='10/1/26';
+    $profile=KreaEatsPayment::mapping($uuid);
+    $b1=$service->import(1,$new,$profile);
+    $new['meta']['id']='business-2'; $new['hash']=str_repeat('b',64);
+    $b2=$service->import(1,$new,$profile);
+    check($b1!==$b2 && count($service->settlements())===2,'Revision keeps one active group');
+    $batches=$service->batches(1); check((int)$batches[1]['superseded_by']===$b2,'Old evidence points to its replacement');
+    $oldId=$db->fetch_object($db->query('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement WHERE fk_batch='.$b1))->rowid;
+    rejects(fn()=>$service->allocate($oldId,'sale',11,1,'Archived write',$hash('sale',11),0,bin2hex(random_bytes(16))),'KreaEatsArchivedReport');
+    $currentId=$service->settlements()[0]['rowid'];
+    $service->review($currentId,'This period has been reviewed');
+    $new['meta']['id']='business-3'; rejects(fn()=>$service->import(1,$new,$profile),'KreaEatsReviewedPeriod');
+    $new['meta']['id']='business-empty'; $new['meta']['start_date']='2026-11-01'; $new['meta']['end_date']='2026-11-07'; $new['rows']=array();
+    $empty=$service->import(1,$new,$profile); check($service->import(1,$new,$profile)===$empty,'Empty export persists and deduplicates');
+    check(count($service->settlements(0,0,'2026-10-01','2026-10-31'))===1,'Period-scoped groups exclude revisions');
+    check($service->dashboard('2026-10-01','2026-10-31')['net']===1235,'Dashboard totals exclude archived evidence');
+    check(count($service->candidates('sale',$store,'',0,false,array('start'=>'2026-10-01','end'=>'2026-10-31')))===0,'Candidate date filtering');
+    check(count($service->candidates('bank',$store,'',0,false,array('exact_amount'=>1)))===0,'Default bank search excludes unrelated amounts');
+    check($service->availableAmount('bank',31,'120.00')===0,'Already associated receipt is unavailable');
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();

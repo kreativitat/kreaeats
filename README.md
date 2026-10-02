@@ -1,40 +1,46 @@
 # KreaEats
 
-Native Dolibarr settlement reconciliation under **Billing**, using `mainmenu=billing&leftmenu=`. Version 1.3.2 requires PHP 8.1+, Dolibarr 23+, customer invoices, supplier invoices and banking. Module ID 156570 is within the registered Kreativität Works range 156550-156599; check installation-specific collisions before deployment. The native module family is Kreativität Works. English and Portuguese (Portugal) translations are provided. Configuration is available through the native module settings, separately from the reconciliation navigation.
+A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.4.0**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.0.1.
 
-## Workflow
+## Daily use
 
-1. Configure verified Uber restaurant UUIDs, current-company receiving bank accounts and existing Uber suppliers permitted by native third-party sharing. Brand names are not legal ownership evidence.
-2. Read completed PAYMENT_DETAILS_REPORT sections from the existing Uber connector. Explicitly map order ID, payout reference, gross sales including tax, fees including tax, adjustments and net payout columns; confirm the source preview.
-3. Review the visual sales → supplier invoices → bank receipt chain. Allocate existing records, optionally per order, with a reason. Missing payout references remain awaiting settlement. Differences remain visible; a written explanation cannot replace missing evidence.
-4. Changed linked documents become stale. Unlink and review them again. Allocations do not create payments, pay supplier invoices, change bank reconciliation flags or post accounting entries.
+1. Open **Uber data**, choose a period (preferably a complete Monday–Sunday week), and select **Update Uber data**. The connector requests the export from Uber. If it is still being prepared, **Check availability** collects and imports it when ready.
+2. Open **Reconciliation**. The overview shows reported sales after discounts, Uber charges, expected payouts and linked bank receipts. Period filters include complete payout groups whose report dates overlap the selection.
+3. Open a payout. Match the existing sales invoices, Uber supplier invoices and bank receipts using the three cards. Candidate searches have date/reference filters, pagination, prefilled remaining amounts and exact-amount ordering. Same amounts require identity confirmation; nothing is automatically associated.
+4. Use **Orders and adjustments** for individual-order matching. A configured DoliZSynch property improves identification; it is optional. Review notes record explanations. Original source entries and history remain available in disclosures.
 
-## Optional ZoneSoft reference
+Associations record reconciliation evidence. They never create payments, mark invoices paid, alter native bank reconciliation flags or post accounting entries. A grouped sales allocation is not proof that every order was matched individually.
 
-Upgrade DoliZSynch to 1.37.0 and run its native activation migration. New invoice imports preserve generic `movimentospropriedades` evidence in `facture_extrafields.zs_sale_properties`, without replacing `ref_client`. In KreaEats settings, choose the Uber property from the active DoliZSynch dictionary for the current `ZS_API_STORE`. No property ID or description is hardcoded. Code matching requires active DoliZSynch, an explicit selection and matching source-store evidence. Otherwise use reviewed grouped allocations. Existing invoices are not automatically backfilled; no historical reimport is performed.
+## Payment interpretation
 
-## Connector configuration
+The versioned EUR profile recognizes the verified Uber payment-detail headers automatically. It combines the marketplace commission, promotion redemption fee and its VAT into charges; marketing contributions and other payments remain separate adjustments. All arithmetic uses integer cents. Unknown schemas, currencies, store ownership or invalid numeric fields fail closed. Residual differences remain visible; they are never used as balancing adjustments. Nonstandard other payments require a review note for a fully matched payout.
 
-Set the PHP environment variable or entity-scoped Dolibarr constant `KREAEATS_CONFIG_FILE` to a mode-0600 JSON file outside the Dolibarr document root, readable by the PHP service. Its keys are explicit Dolibarr entity IDs; each value contains `url` (HTTPS connector base URL, without `/api/v1`) and `token` (the existing reporting bearer credential). Never put secrets in source, public settings or logs. TLS verification is mandatory. An optional integer `loopback_port` between 1024 and 65535 connects through an SSH tunnel on 127.0.0.1 while retaining the configured HTTPS hostname and its certificate verification. The connector owns OAuth and report collection; Dolibarr never accesses the NAS database directly or depends on OpenClaw for reconciliation.
+Empty completed exports are persisted as verified empty periods. Missing payout references mean awaiting settlement, not overdue. Signed refunds remain visible and flagged for investigation; matching negative credit-note/refund documents is not implemented.
 
-## Installation and migration
+## Report revisions and integrity
 
-Back up files/database and validate on staging first. Activate KreaEats through native module setup to load `sql/llx_kreaeats.sql`: five entity-scoped InnoDB tables, integer cents, immutable imports, links and audit history. Activation replaces this module's prior menu entries inside the native activation transaction. Grant the three module rights explicitly; native invoice, supplier-invoice and bank read rights are also required. External users are denied. Disabling the module preserves evidence tables.
+Import replay is idempotent. A newer complete export may replace unreviewed exports whose periods it fully covers. Previous batches and source entries are retained; `kreaeats_batch.superseded_by` identifies their replacement. Existing active associations or review notes block replacement. Partial overlaps and the same payout split across disjoint reports are rejected with a review message. Prefer full weekly exports and refresh the same period, rather than importing partial days separately.
 
-DoliZSynch activation creates the shared optional extrafield definition with the native ExtraFields API; values inherit each invoice's entity. Repeated migration is safe. An existing incompatible field definition fails activation. MariaDB DDL is not transactional: back up before activation and retry the idempotent migration after addressing any failure.
+User-requested refreshes reuse a deterministic request key within the same day. Uncertain requests are not blindly replayed. There is no background report schedule. Reports are limited to 30 days, one verified payment section and 10,000 rows.
 
-## Current limits and acceptance
+## Setup and optional ZoneSoft references
 
-Local acceptance: PHP 8.1 / MariaDB 10.6 isolated tables; 63 checks cover money, entity/permission restrictions, migration replay, source-property selection, import replay, overlaps, stale documents, allocation limits and native-record preservation. Thirteen connector contract checks cover store ownership, paginated strings and changing report evidence without network calls. DoliZSynch has 16 generic-property checks, 115 precision assertions, datetime and pagination regressions. The interactive `docs/preview.html` uses fictional data and the actual financial-card renderer.
+Configure each current-company restaurant, receiving bank account and Uber supplier in native module settings. The workspace exposes only that company's restaurants; it has no redundant selector when there is one.
 
-Production setup on erp.example.com: native activation and schema migration completed for Entity 1 (1), Entity 2 (2), Entity 3 (5) and Entity 4 (11), with Dolibarr 24.0.1 / PHP 8.1.34. Separate reporting credentials and authenticated HTTPS transport were verified for each entity. The production setup page was checked in an authenticated browser. Entity 1/Entity 2/Entity 3 use the verified CODIGO UBER property selected from their dictionaries; Entity 4 has no eligible Uber property and code matching remains disabled.
+DoliZSynch 1.37.0+ preserves generic sale-property evidence in `facture_extrafields.zs_sale_properties`. Select the appropriate property from its active dictionary in KreaEats settings. No property ID or name is hardcoded. Inactive DoliZSynch, an unselected property or missing historical values disable code matching; grouped review remains available. Existing POS imports are not automatically backfilled.
 
-The import page distinguishes missing restaurant mappings, disabled report collection and an empty payment-report list. Load reports lists previously collected reports; it does not request a new Uber export. Existing completed reports remain importable even if new report collection is disabled.
+Set the PHP environment variable or entity-scoped constant `KREAEATS_CONFIG_FILE` to a mode-0600 JSON file outside the web root. Each entity has its own HTTPS connector URL and reporting token. An optional `loopback_port` supports an existing private SSH tunnel without disabling TLS certificate/hostname verification. Secrets are never exposed in settings, source or logs. The connector owns OAuth, report requests, callbacks and downloads; the module never reads the connector database directly.
 
-**NOT READY FOR LIVE IMPORTS:** the connector has no approved Uber scopes and reporting remains disabled. Entity 2 and Entity 3 have user-verified restaurant mappings with their own live CO_Sant receiving accounts. Entity 1/Entity 4 remain unmapped pending clarification because the user supplied the same UUID for both. No settlement reports have been imported. A real Portuguese Uber payment report, its column meanings and a populated real ZoneSoft Uber-property payload still require verification. Existing invoices are not backfilled.
+## Installation and upgrade
 
-The first release accepts EUR and reviewed allocations to positive normal validated invoices and incoming bank records. Refund rows remain visible but credit-note/refund allocation is not implemented. Imports reject overlapping restaurant date ranges and payouts already imported in another report; split/revised reports require a future correction workflow. One source column is mapped per financial total, decimal separator is explicit, thousands separators are rejected, and sections are limited to 10,000 rows. Never label a settlement-level match as proof every individual order matched.
+Back up runtime files and the five module tables. Native activation loads `sql/llx_kreaeats.sql` and runs the idempotent `KreaEatsUpgrade::run()` migration. Version 1.4.0 adds only `kreaeats_batch.superseded_by` (default zero). MariaDB DDL is not transactional; the migration can be safely rerun. Existing evidence remains active. Native customer/supplier invoices and bank records are unchanged.
+
+All five module tables are entity-scoped. Bank entries inherit ownership through the configured bank account; invoice properties inherit the invoice entity. Shared suppliers use the native Multicompany rules, while invoices remain current-company. External users are denied. Module read/import/reconcile rights and native invoice/bank read permissions are enforced. POST actions require native CSRF tokens. Allocation transactions retain target locks, immutable snapshots, source-row limits, capacity checks and idempotency keys.
+
+## Validation
+
+Run `tests/run.php` with `KREAEATS_TEST_LOCAL=1` inside the local Dolibarr container for isolated database integration tests. Run `tests/payment.php`, `tests/connector.php`, `tests/sync.php` and `tests/ui.php` for payment, transport, synchronization and rendered-controller checks. Never run the disposable database tests against production. The UI test can render synthetic acceptance views to a private local artifact using the actual workspace renderer. Fixtures and maintainer artifacts are never deployed.
 
 ## License
 
-GPL-3.0-or-later. Copyright (C) 2026 Kreativität Works <mail@kreativitat.com>. Third-party notices are retained.
+GPL-3.0-or-later. Copyright (C) 2026 Kreativität Works <mail@kreativitat.com>. Required third-party notices are retained.

@@ -34,7 +34,15 @@ class KreaEatsConnector
 
     public function get($path)
     {
-        if (!preg_match('~^/(status|stores|reports(?:/[A-Za-z0-9_-]+(?:/sections/[A-Za-z0-9_-]+/rows)?)?)(?:\?[A-Za-z0-9_=%&.-]+)?$~D', $path)) {
+        return $this->request($path);
+    }
+
+    private function request($path, $payload = null)
+    {
+        if ($payload !== null && !preg_match('~^/reports(?:/[A-Za-z0-9_-]+/collect)?$~D', $path)) {
+            throw new RuntimeException('KreaEatsInvalidReport');
+        }
+        if ($payload === null && !preg_match('~^/(status|stores|reports(?:/[A-Za-z0-9_-]+(?:/sections/[A-Za-z0-9_-]+/rows)?)?)(?:\?[A-Za-z0-9_=%&.-]+)?$~D', $path)) {
             throw new RuntimeException('KreaEatsInvalidReport');
         }
         // Dolibarr 23 getURLContent logs outgoing headers and can globally disable TLS checks.
@@ -54,6 +62,11 @@ class KreaEatsConnector
                 return strlen($chunk);
             }
         ));
+        if ($payload !== null) {
+            curl_setopt($curl, CURLOPT_POST, true);
+            curl_setopt($curl, CURLOPT_POSTFIELDS, json_encode($payload, JSON_THROW_ON_ERROR));
+            curl_setopt($curl, CURLOPT_HTTPHEADER, array('Accept: application/json', 'Content-Type: application/json', 'Authorization: Bearer '.$this->config['token']));
+        }
         if (isset($this->config['loopback_port'])) {
             // Preserve TLS hostname verification while the private SSH tunnel supplies transport.
             $url = parse_url($this->config['url']);
@@ -63,7 +76,7 @@ class KreaEatsConnector
         $ok = curl_exec($curl);
         $code = curl_getinfo($curl, CURLINFO_HTTP_CODE);
         curl_close($curl);
-        if ($ok === false || $code !== 200) {
+        if ($ok === false || !in_array($code, $payload === null ? array(200) : array(200, 202), true)) {
             dol_syslog('KreaEats connector read failed; HTTP '.(int) $code, LOG_WARNING);
             throw new RuntimeException('KreaEatsConnectorUnavailable');
         }
@@ -94,6 +107,27 @@ class KreaEatsConnector
         }
         $verify();
         return $reports;
+    }
+
+    public function requestReport($storeId, $start, $end, $key)
+    {
+        $this->reports($storeId); // Revalidate store ownership before a provider request.
+        KreaEatsReport::date($start);
+        KreaEatsReport::date($end);
+        if (!preg_match('/^[a-f0-9]{64}$/D', $key)) { throw new RuntimeException('KreaEatsInvalidReport'); }
+        $result = $this->request('/reports', array('store_id'=>$storeId, 'report_type'=>'PAYMENT_DETAILS_REPORT', 'start_date'=>$start, 'end_date'=>$end, 'request_key'=>$key));
+        if ((int) ($result['entity'] ?? 0) !== $this->entity || ($result['store_id'] ?? '') !== $storeId) { throw new RuntimeException('KreaEatsForbidden'); }
+        return $result;
+    }
+
+    public function collect($id, $storeId)
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $id)) { throw new RuntimeException('KreaEatsInvalidReport'); }
+        $meta = $this->get('/reports/'.$id);
+        if ((int) ($meta['entity'] ?? 0) !== $this->entity || ($meta['store_id'] ?? '') !== $storeId) { throw new RuntimeException('KreaEatsForbidden'); }
+        $result = $this->request('/reports/'.$id.'/collect', array());
+        if ((int) ($result['entity'] ?? 0) !== $this->entity || ($result['store_id'] ?? '') !== $storeId) { throw new RuntimeException('KreaEatsForbidden'); }
+        return $result;
     }
 
     public function section($reportId, $sectionId, $storeId)
@@ -129,7 +163,7 @@ class KreaEatsConnector
                 $columns = $page['columns'];
                 $total = $page['total_rows'];
             }
-            if (!is_int($total) || $total < 1 || $total > 10000 || $columns !== $page['columns'] || $total !== $page['total_rows'] || count($page['rows']) !== min(200, $total - count($rows))) {
+            if (!is_int($total) || $total < 0 || $total > 10000 || $columns !== $page['columns'] || $total !== $page['total_rows'] || count($page['rows']) !== min(200, $total - count($rows))) {
                 throw new RuntimeException('KreaEatsInvalidReport');
             }
             $rows = array_merge($rows, $page['rows']);

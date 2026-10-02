@@ -162,31 +162,52 @@ class KreaEatsService
         if ($start > $end) {
             throw new RuntimeException('KreaEatsInvalidDate');
         }
+        if (isset($mapping['profile']) && ($mapping['store_uuid'] ?? '') !== $store['store_uuid']) { throw new RuntimeException('KreaEatsInvalidStore'); }
         $groups = KreaEatsReport::normalize($source['columns'], $source['rows'], $mapping);
+        foreach ($groups as $group) {
+            foreach ($group['rows'] as $row) {
+                if (!empty($row['order_date']) && ($row['order_date'] < $start || $row['order_date'] > $end)) { throw new RuntimeException('KreaEatsInvalidReport'); }
+            }
+        }
         if (strlen(json_encode($groups, JSON_THROW_ON_ERROR)) > 12000000) {
             throw new RuntimeException('KreaEatsInvalidReport');
         }
         return $this->transaction(function () use ($storeId, $source, $mapping, $meta, $start, $end, $groups) {
             $this->store($storeId, true); // Serializes overlap checks and imports for this restaurant.
-            $existing = $this->rows('SELECT rowid,source_hash,mapping_json FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND report_id='.$this->str($meta['id']).' AND section_id='.$this->str($source['section']));
+            $existing = $this->rows('SELECT rowid,source_hash,mapping_json,superseded_by FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND report_id='.$this->str($meta['id']).' AND section_id='.$this->str($source['section']));
             if ($existing) {
+                if ((int) $existing[0]['superseded_by']) { throw new RuntimeException('KreaEatsArchivedReport'); }
                 if ($existing[0]['source_hash'] !== $source['hash'] || json_decode($existing[0]['mapping_json'], true) !== $mapping) {
                     throw new RuntimeException('KreaEatsReportChanged');
                 }
                 return (int) $existing[0]['rowid'];
             }
-            $overlap = $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND fk_store='.(int) $storeId.' AND date_start<='.$this->str($end).' AND date_end>='.$this->str($start));
-            if ($overlap) {
-                throw new RuntimeException('KreaEatsOverlappingReport');
+            $overlap = $this->rows('SELECT rowid,date_start,date_end FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE superseded_by=0 AND entity='.$this->entity.' AND fk_store='.(int) $storeId.' AND date_start<='.$this->str($end).' AND date_end>='.$this->str($start).' FOR UPDATE');
+            foreach ($overlap as $old) {
+                // A newer complete export can replace an unreviewed, fully covered period.
+                // Keep the previous evidence; never silently replace a user's matches.
+                if (!isset($mapping['profile']) || $old['date_start'] < $start || $old['date_end'] > $end) {
+                    throw new RuntimeException('KreaEatsOverlappingReport');
+                }
+                $links = $this->rows('SELECT l.rowid FROM '.MAIN_DB_PREFIX.'kreaeats_link l JOIN '.MAIN_DB_PREFIX.'kreaeats_settlement s ON s.rowid=l.fk_settlement AND s.entity=l.entity WHERE l.entity='.$this->entity.' AND s.fk_batch='.(int) $old['rowid'].' AND l.active=1 FOR UPDATE');
+                $notes = $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement WHERE entity='.$this->entity.' AND fk_batch='.(int) $old['rowid']." AND COALESCE(review_note,'')<>'' FOR UPDATE");
+                if ($links || $notes) { throw new RuntimeException('KreaEatsReviewedPeriod'); }
             }
+            $oldIds = array_map('intval', array_column($overlap, 'rowid'));
             foreach ($groups as $group) {
-                if ($group['payout_ref'] !== '' && $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement WHERE entity='.$this->entity.' AND fk_store='.(int) $storeId.' AND payout_ref='.$this->str($group['payout_ref']))) {
+                if ($group['payout_ref'] !== '' && $this->rows('SELECT s.rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity.' AND s.fk_store='.(int) $storeId.($oldIds ? ' AND s.fk_batch NOT IN ('.implode(',', $oldIds).')' : '').' AND s.payout_ref='.$this->str($group['payout_ref']))) {
                     throw new RuntimeException('KreaEatsPayoutAlreadyImported');
                 }
             }
             $table = MAIN_DB_PREFIX.'kreaeats_batch';
             $this->q('INSERT INTO '.$table.' (entity,fk_store,report_id,section_id,source_hash,date_start,date_end,mapping_json,fk_user_author,datec) VALUES ('.$this->entity.','.(int) $storeId.','.$this->str($meta['id']).','.$this->str($source['section']).','.$this->str($source['hash']).','.$this->str($start).','.$this->str($end).','.$this->str(json_encode($mapping, JSON_THROW_ON_ERROR)).','.(int) $this->user->id.',CURRENT_TIMESTAMP)');
             $batch = (int) $this->db->last_insert_id($table);
+            foreach ($oldIds as $oldId) {
+                $this->q('UPDATE '.MAIN_DB_PREFIX.'kreaeats_batch SET superseded_by='.$batch.' WHERE entity='.$this->entity.' AND rowid='.$oldId);
+                foreach ($this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement WHERE entity='.$this->entity.' AND fk_batch='.$oldId) as $oldSettlement) {
+                    $this->audit($oldSettlement['rowid'], 'superseded', 'Replaced by complete report batch '.$batch.'; original evidence retained.');
+                }
+            }
             foreach ($groups as $group) {
                 $this->q('INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_settlement (entity,fk_batch,fk_store,payout_ref,gross,fees,adjustments,net,evidence_json) VALUES ('.$this->entity.','.$batch.','.(int) $storeId.','.$this->str($group['payout_ref']).','.$group['gross'].','.$group['fees'].','.$group['adjustments'].','.$group['net'].','.$this->str(json_encode($group['rows'], JSON_THROW_ON_ERROR)).')');
             }
@@ -194,9 +215,32 @@ class KreaEatsService
         });
     }
 
-    public function settlements($storeId = 0, $offset = 0)
+    public function settlements($storeId = 0, $offset = 0, $start = '', $end = '')
     {
-        return $this->rows('SELECT s.rowid,s.payout_ref,s.gross,s.fees,s.adjustments,s.net,s.review_note,r.label,b.date_start,b.date_end FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.($storeId ? ' AND s.fk_store='.(int) $storeId : '').' ORDER BY s.rowid DESC'.$this->db->plimit(51, max(0, (int) $offset)));
+        return $this->rows('SELECT s.rowid,s.payout_ref,s.gross,s.fees,s.adjustments,s.net,s.review_note,r.label,b.date_start,b.date_end FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity.$this->periodWhere($start, $end).($storeId ? ' AND s.fk_store='.(int) $storeId : '').' ORDER BY b.date_end DESC,s.rowid DESC'.$this->db->plimit(51, max(0, (int) $offset)));
+    }
+
+    private function periodWhere($start, $end)
+    {
+        return ($start !== '' ? ' AND b.date_end>='.$this->str(KreaEatsReport::date($start)) : '').($end !== '' ? ' AND b.date_start<='.$this->str(KreaEatsReport::date($end)) : '');
+    }
+
+    public function batches($storeId = 0)
+    {
+        return $this->rows('SELECT b.rowid,b.fk_store,b.report_id,b.section_id,b.source_hash,b.date_start,b.date_end,b.datec,b.superseded_by,COUNT(s.rowid) as payouts FROM '.MAIN_DB_PREFIX.'kreaeats_batch b LEFT JOIN '.MAIN_DB_PREFIX.'kreaeats_settlement s ON s.fk_batch=b.rowid AND s.entity=b.entity WHERE b.entity='.$this->entity.($storeId ? ' AND b.fk_store='.(int) $storeId : '').' GROUP BY b.rowid ORDER BY b.rowid DESC');
+    }
+
+    public function dashboard($start, $end)
+    {
+        $rows = $this->rows('SELECT COUNT(*) as payouts,COALESCE(SUM(s.gross),0) as gross,COALESCE(SUM(s.fees),0) as fees,COALESCE(SUM(s.net),0) as net,COALESCE(SUM(s.adjustments),0) as adjustments,COALESCE(SUM((SELECT COALESCE(SUM(l.amount),0) FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.kind=\'bank\' AND l.active=1)),0) as bank FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND b.superseded_by=0'.$this->periodWhere($start, $end));
+        return array_map('intval', $rows[0]);
+    }
+
+    public function availableAmount($kind, $targetId, $amount)
+    {
+        $this->nativePermission($kind);
+        $rows = $this->rows('SELECT COALESCE(SUM(amount),0) as used FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND kind='.$this->str($kind).' AND fk_target='.(int) $targetId.' AND active=1');
+        return max(0, KreaEatsReport::nativeCents($amount) - (int) $rows[0]['used']);
     }
 
     public function settlement($id, $lock = false)
@@ -232,7 +276,7 @@ class KreaEatsService
         return $this->uberField;
     }
 
-    public function candidates($kind, array $store, $search = '', $targetId = 0, $lock = false)
+    public function candidates($kind, array $store, $search = '', $targetId = 0, $lock = false, array $filters = array())
     {
         global $conf;
         $this->nativePermission($kind);
@@ -264,7 +308,21 @@ class KreaEatsService
         if ($targetId) {
             $where = ' AND t.rowid='.(int) $targetId;
         }
-        $rows = $this->rows($sql.$where.' ORDER BY t.rowid DESC'.$this->db->plimit(50).($lock ? ' FOR UPDATE' : ''));
+        $order = 't.rowid DESC';
+        $offset = 0;
+        if (!$targetId && $filters) {
+            $dateColumn = $kind === 'bank' ? 't.dateo' : 't.datef';
+            foreach (array('start'=>'>=', 'end'=>'<=') as $key=>$operator) {
+                if (!empty($filters[$key])) { $where .= ' AND '.$dateColumn.$operator.$this->str(KreaEatsReport::date($filters[$key])); }
+            }
+            if (isset($filters['amount'])) {
+                $amountColumn = $kind === 'bank' ? 't.amount' : 't.total_ttc';
+                $order = 'CASE WHEN '.$amountColumn.'='.$this->str(KreaEatsReport::money((int) $filters['amount'])).' THEN 0 ELSE 1 END,'.$order;
+            }
+            if ($kind === 'bank' && isset($filters['exact_amount'])) { $where .= ' AND t.amount='.$this->str(KreaEatsReport::money((int) $filters['exact_amount'])); }
+            $offset = max(0, (int) ($filters['offset'] ?? 0));
+        }
+        $rows = $this->rows($sql.$where.' ORDER BY '.$order.$this->db->plimit($filters ? 51 : 50, $offset).($lock ? ' FOR UPDATE' : ''));
         foreach ($rows as &$row) {
             if (array_key_exists('source_properties', $row)) {
                 $row['uber_codes'] = KreaEatsReport::selectedCodes($row['source_properties'], getDolGlobalInt('KREAEATS_UBER_PROPERTY_ID'), (int) ($conf->global->ZS_API_STORE ?? 0));
@@ -308,6 +366,8 @@ class KreaEatsService
         }
         return $this->transaction(function () use ($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow, $requestKey) {
             $s = $this->settlement($id, true);
+            $batch = $this->rows('SELECT superseded_by FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND rowid='.(int) $s['fk_batch'].' FOR UPDATE');
+            if (!$batch || (int) $batch[0]['superseded_by'] > 0) { throw new RuntimeException('KreaEatsArchivedReport'); }
             $existing = $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND request_key='.$this->str($requestKey).' FOR UPDATE');
             if ($existing) {
                 $old = $existing[0];
@@ -393,7 +453,7 @@ class KreaEatsService
     public function provenance($id)
     {
         $s = $this->settlement($id);
-        $rows = $this->rows('SELECT report_id,section_id,source_hash,date_start,date_end,mapping_json,fk_user_author,datec FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND rowid='.(int) $s['fk_batch']);
+        $rows = $this->rows('SELECT report_id,section_id,source_hash,date_start,date_end,mapping_json,fk_user_author,datec,superseded_by FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND rowid='.(int) $s['fk_batch']);
         if (!$rows) {
             throw new RuntimeException('KreaEatsNotFound');
         }

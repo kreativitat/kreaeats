@@ -40,12 +40,18 @@ function kreaeatsError(Throwable $error)
 
 function kreaeatsHeader($title)
 {
-    llxHeader('', $title, '', '', 0, 0, array(), array('/kreaeats/css/kreaeats.css'));
-    print '<div class="ke-app"><header class="ke-header"><div><span class="ke-eyebrow">KreaEats</span><h1>'.kreaeatsEscape($title).'</h1></div><nav>';
+    global $user, $mysoc;
+    llxHeader('', $title, '', '', 0, 0, array(), array('/kreaeats/css/kreaeats.css?v='.filemtime(__DIR__.'/../css/kreaeats.css')));
+    print '<div class="ke-app"><header class="ke-header"><div><span class="ke-eyebrow">KreaEats</span><h1>'.kreaeatsEscape($title).'</h1><p class="ke-context">'.kreaeatsEscape($mysoc->name ?? '').'</p></div></header><nav class="ke-tabs" aria-label="KreaEats">';
+    $current = basename($_SERVER['PHP_SELF']);
     foreach (array('kreaeatsindex.php' => 'KreaEatsWorkspace', 'import.php' => 'KreaEatsImport') as $path => $label) {
-        print '<a class="butAction" href="'.kreaeatsEscape(dol_buildpath('/kreaeats/'.$path, 1).'?mainmenu=billing&leftmenu=').'">'.kreaeatsText($label).'</a>';
+        if ($path === 'import.php' && !$user->hasRight('kreaeats', 'import')) {
+            continue;
+        }
+        print '<a'.($current === $path ? ' aria-current="page"' : '').' href="'.kreaeatsEscape(dol_buildpath('/kreaeats/'.$path, 1).'?mainmenu=billing&leftmenu=').'">'.kreaeatsText($label).'</a>';
     }
-    print '</nav></header>';
+    print '</nav>';
+
 }
 
 function kreaeatsFooter()
@@ -63,4 +69,16 @@ function kreaeatsAdminPrepareHead()
 {
     global $langs;
     return array(array(dol_buildpath('/kreaeats/admin/setup.php', 1).'?mainmenu=billing&leftmenu=', $langs->trans('Settings'), 'settings'));
+}
+
+/** Build escaped same-module navigation, always retaining native Billing context. */
+function kreaeatsUrl(array $params = array(), $page = 'kreaeatsindex.php')
+{
+    return kreaeatsEscape(dol_buildpath('/kreaeats/'.$page, 1).'?'.http_build_query(array('mainmenu'=>'billing', 'leftmenu'=>'') + $params));
+}
+
+function kreaeatsMoney($cents)
+{
+    global $langs;
+    return kreaeatsEscape(price(((int) $cents) / 100, 0, $langs, 1, 2, 2)).' €';
 }

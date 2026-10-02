@@ -35,7 +35,7 @@ class modKreaEats extends DolibarrModules
         $this->description = 'KreaEatsDescription';
         $this->editor_name = 'Kreativität Works';
         $this->editor_url = 'https://kreativitat.com';
-        $this->version = '1.3.2';
+        $this->version = '1.4.0';
         $this->const_name = 'MAIN_MODULE_KREAEATS';
         $this->picto = 'fa-utensils';
         $this->module_parts = array();
@@ -69,6 +69,8 @@ class modKreaEats extends DolibarrModules
         if ($this->_load_tables('/kreaeats/sql/') < 0) {
             return -1;
         }
+        require_once __DIR__.'/../../class/kreaeatsupgrade.class.php';
+        if (KreaEatsUpgrade::run($this->db) < 0) { return -1; }
         return $this->_init(array(), $options);
     }
 
