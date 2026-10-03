@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Kreativität Works <mail@kreativitat.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 ModuleKreaEatsName=KreaEats
+KreaEatsDisplayName=UberEats
 ModuleKreaEatsDesc=Conciliação de pagamentos Uber Eats
 KreaEatsDescription=Concilie vendas Uber Eats, faturas de comissões e recebimentos bancários com comprovativos rastreáveis.
 KreaEatsReconciliation=Conciliação
@@ -172,7 +173,7 @@ KreaEatsComponentPromotionFeeVat=IVA sobre taxas de promoção
 KreaEatsComponentMarketingContribution=Comparticipação de marketing Uber
 KreaEatsComponentOtherPayments=Outros pagamentos e acertos
 KreaEatsFetchPeriod=Obter um período da Uber
-KreaEatsSyncHelp=Selecione um período até 30 dias. O KreaEats solicita a exportação, valida o relatório e carrega automaticamente as vendas e os pagamentos. Comece por uma semana completa, de segunda-feira a domingo.
+KreaEatsSyncHelp=Selecione um período até 30 dias. O UberEats solicita a exportação, valida o relatório e carrega automaticamente as vendas e os pagamentos. Comece por uma semana completa, de segunda-feira a domingo.
 KreaEatsRefreshExport=Pedir uma exportação atualizada (apenas períodos sem associações; no máximo uma por dia)
 KreaEatsSyncDone=Dados Uber carregados com sucesso.
 KreaEatsNoMovements=Sem movimentos no relatório importado
@@ -211,7 +212,7 @@ KreaEatsStateHelpExplained=Todos os valores estão associados e foi guardada uma
 KreaEatsStateHelpStale=Um documento ou movimento bancário anteriormente associado foi alterado ou deixou de estar disponível. Reveja a associação.
 KreaEatsStateHelpArchived=Esta versão foi substituída por um relatório importado mais recente. Continua disponível como comprovativo histórico.
 KreaEatsProgressHelp=Vendas · Fatura Uber · Banco: ○ indica uma etapa por concluir ou rever; ✓ indica que o valor esperado está totalmente associado e não há diferenças a investigar nem comprovativos alterados.
-KreaEatsStateHelpEvidenceOnly=A conciliação regista a verificação no KreaEats. Não cria pagamentos nem marca as faturas do Dolibarr como pagas.
+KreaEatsStateHelpEvidenceOnly=A conciliação regista a verificação no UberEats. Não cria pagamentos nem marca as faturas do Dolibarr como pagas.
 
 KreaEatsAutoTitle=Conciliação automática das vendas
 KreaEatsAutoRun=Voltar a conciliar vendas automaticamente
@@ -269,7 +270,7 @@ KreaEatsRefundAdjustment=Acerto por erro no pedido (com IVA)
 KreaEatsUberDescription=Descrição fornecida pela Uber
 KreaEatsRefundReasonMissing=A Uber não forneceu o motivo específico do reembolso neste relatório de pagamentos. O estado e o valor do reembolso não explicam o que aconteceu.
 KreaEatsRefundReasonWhere=Onde consultar o motivo?
-KreaEatsRefundReasonGuide=No Uber Eats Manager, selecione este restaurante e procure o pedido pela referência e data em Pedidos. Consulte os detalhes do problema ou descarregue o relatório de pedidos incorretos (Inaccurate orders) em Relatórios. A justificação detalhada ainda não é importada para o KreaEats.
+KreaEatsRefundReasonGuide=No Uber Eats Manager, selecione este restaurante e procure o pedido pela referência e data em Pedidos. Consulte os detalhes do problema ou descarregue o relatório de pedidos incorretos (Inaccurate orders) em Relatórios. A justificação detalhada ainda não é importada para o UberEats.
 KreaEatsOpenUberManager=Abrir Uber Eats Manager
 
 KreaEatsUnifiedTable=Movimentos e conciliação

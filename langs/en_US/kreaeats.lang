@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Kreativität Works <mail@kreativitat.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 ModuleKreaEatsName=KreaEats
+KreaEatsDisplayName=UberEats
 ModuleKreaEatsDesc=Uber Eats settlement reconciliation
 KreaEatsDescription=Reconcile Uber Eats sales, fee invoices and bank receipts with traceable evidence.
 KreaEatsReconciliation=Reconciliation
@@ -173,7 +174,7 @@ KreaEatsComponentPromotionFeeVat=VAT on promotion fees
 KreaEatsComponentMarketingContribution=Uber marketing contribution
 KreaEatsComponentOtherPayments=Other payments and adjustments
 KreaEatsFetchPeriod=Get a period from Uber
-KreaEatsSyncHelp=Select a period of up to 30 days. KreaEats requests the export, checks it and loads the sales and payouts automatically. Start with a complete Monday–Sunday week.
+KreaEatsSyncHelp=Select a period of up to 30 days. UberEats requests the export, checks it and loads the sales and payouts automatically. Start with a complete Monday–Sunday week.
 KreaEatsRefreshExport=Request an updated export (unreviewed periods only; at most one per day)
 KreaEatsSyncDone=Uber data loaded successfully.
 KreaEatsNoMovements=No transactions in the imported report
@@ -212,7 +213,7 @@ KreaEatsStateHelpExplained=All amounts are matched, with a saved explanation for
 KreaEatsStateHelpStale=A previously matched document or bank movement changed or became unavailable. Check its match again.
 KreaEatsStateHelpArchived=A newer imported report replaced this version. It remains available as historical evidence.
 KreaEatsProgressHelp=Sales · Uber invoice · Bank: ○ means the step still needs completion or review; ✓ means the expected amount is fully matched and there is no discrepancy requiring investigation or changed evidence.
-KreaEatsStateHelpEvidenceOnly=Reconciliation records verification within KreaEats. It does not create payments or mark Dolibarr invoices as paid.
+KreaEatsStateHelpEvidenceOnly=Reconciliation records verification within UberEats. It does not create payments or mark Dolibarr invoices as paid.
 
 KreaEatsAutoTitle=Automatic sales reconciliation
 KreaEatsAutoRun=Recheck sales automatically
@@ -270,7 +271,7 @@ KreaEatsRefundAdjustment=Order error adjustment (including VAT)
 KreaEatsUberDescription=Description supplied by Uber
 KreaEatsRefundReasonMissing=Uber did not supply the specific refund reason in this payment report. The refund status and amount do not explain what happened.
 KreaEatsRefundReasonWhere=Where can I find the reason?
-KreaEatsRefundReasonGuide=In Uber Eats Manager, select this restaurant and find the order using its reference and date in Orders. Check the issue details or download the Inaccurate orders report under Reports. The detailed explanation is not currently imported into KreaEats.
+KreaEatsRefundReasonGuide=In Uber Eats Manager, select this restaurant and find the order using its reference and date in Orders. Check the issue details or download the Inaccurate orders report under Reports. The detailed explanation is not currently imported into UberEats.
 KreaEatsOpenUberManager=Open Uber Eats Manager
 
 KreaEatsUnifiedTable=Movements and reconciliation
