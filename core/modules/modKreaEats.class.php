@@ -35,7 +35,7 @@ class modKreaEats extends DolibarrModules
         $this->description = 'KreaEatsDescription';
         $this->editor_name = 'Kreativität Works';
         $this->editor_url = 'https://kreativitat.com';
-        $this->version = '1.11.0';
+        $this->version = '1.12.0';
         $this->const_name = 'MAIN_MODULE_KREAEATS';
         $this->picto = 'fa-utensils';
         $this->module_parts = array();

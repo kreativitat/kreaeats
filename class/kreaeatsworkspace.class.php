@@ -7,6 +7,7 @@
  */
 
 require_once __DIR__.'/kreaeatsledger.class.php';
+require_once __DIR__.'/kreaeatsdashboardview.class.php';
 
 /** Business workspace backed only by current-entity persisted evidence. */
 class KreaEatsWorkspace
@@ -24,6 +25,7 @@ class KreaEatsWorkspace
     {
         $start = GETPOST('start', 'alphanohtml') ?: date('Y-m-01', strtotime('-1 month'));
         $end = GETPOST('end', 'alphanohtml') ?: date('Y-m-d');
+        if (GETPOST('range','aZ09') === 'all') { $period=$this->service->reportPeriod(); $start=$period['date_start']; $end=$period['date_end']; }
         KreaEatsReport::date($start); KreaEatsReport::date($end);
         if ($start > $end) { throw new RuntimeException('KreaEatsInvalidPeriod'); }
         $page = max(0, GETPOSTINT('page'));
@@ -34,14 +36,21 @@ class KreaEatsWorkspace
         print '<div class="ke-heading"><div><h2>'.kreaeatsText('KreaEatsOverview').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsOverviewHelp').'</p></div>';
         if ($this->user->hasRight('kreaeats', 'import') && $stores) { print '<a class="ke-primary" href="'.kreaeatsUrl(array(), 'import.php').'">'.kreaeatsText('KreaEatsUpdateData').'</a>'; }
         print '</div><form method="get" class="ke-toolbar"><input type="hidden" name="mainmenu" value="billing"><input type="hidden" name="leftmenu" value=""><label>'.kreaeatsText('DateStart').'<input type="date" name="start" value="'.kreaeatsEscape($start).'" required></label><label>'.kreaeatsText('DateEnd').'<input type="date" name="end" value="'.kreaeatsEscape($end).'" required></label><button>'.kreaeatsText('KreaEatsApplyPeriod').'</button></form>';
-        print '<section class="ke-kpis">';
-        foreach (array(array('KreaEatsSales', $totals['gross'], 'KreaEatsSalesHint'), array('KreaEatsFees', -$totals['fees'], 'KreaEatsFeesHint'), array('KreaEatsPayout', $totals['net'], 'KreaEatsPayoutHint'), array('KreaEatsBankMatched', $totals['bank'], 'KreaEatsBankHint')) as $card) {
-            print '<article><span>'.kreaeatsText($card[0]).'</span><strong>'.kreaeatsMoney($card[1]).'</strong><small>'.kreaeatsText($card[2]).'</small></article>';
+        print '<nav class="ke-period-presets" aria-label="'.kreaeatsText('KreaEatsQuickPeriods').'">';
+        foreach (array(array('start'=>date('Y-m-01'),'end'=>date('Y-m-d'),'label'=>'KreaEatsThisMonth'),array('start'=>date('Y-m-01',strtotime('first day of last month')),'end'=>date('Y-m-t',strtotime('first day of last month')),'label'=>'KreaEatsLastMonth'),array('range'=>'all','label'=>'KreaEatsAllHistory')) as $preset) {
+            $label=$preset['label'];unset($preset['label']);print '<a href="'.kreaeatsUrl($preset).'">'.kreaeatsText($label).'</a>';
         }
-        print '</section><p class="ke-muted">'.kreaeatsText('KreaEatsPeriodHelp').'</p>';
-        $this->profitability($totals['profitability']);
-        print KreaEatsView::statusHelp();
+        print '</nav>';
+        $this->sectionNavigation(false);
+        $metric = GETPOST('productsort','aZ09') === 'quantity' ? 'quantity' : 'amount';
+        $params['productsort']=$metric;
+        KreaEatsDashboardView::render($totals['profitability'], $this->service->salesAnalytics($start,$end,$metric), $params);
+        print '<p class="ke-muted">'.kreaeatsText('KreaEatsPeriodHelp').'</p>';
+        print '<details class="ke-tools" id="automation"><summary>'.kreaeatsText('KreaEatsReconciliationTools').'</summary>';
         if ($this->user->hasRight('kreaeats', 'reconcile')) { $this->automaticSalesForm(0, $start, $end); $this->automaticBankForm(0, $start, $end); }
+        print KreaEatsView::statusHelp();
+        $this->profitability($totals['profitability']);
+        print '</details><div id="settlements"><div class="ke-section-title"><h2>'.kreaeatsText('KreaEatsReconcilePayments').'</h2><p>'.kreaeatsText('KreaEatsActionHelp').'</p></div>';
         $page = min($page, max(0, (int) ceil($totals['payouts'] / 50) - 1));
         $rows = $this->service->settlements(0, $page * 50, $start, $end, $sort[0], $sort[1]);
         $this->pagination($params, $page, (int) $totals['payouts']);
@@ -70,6 +79,16 @@ class KreaEatsWorkspace
             print '</tbody></table></div></section>';
         }
         $this->pagination($params, $page, (int) $totals['payouts']);
+        print '</div>';
+    }
+
+    private function sectionNavigation($detail)
+    {
+        print '<nav class="ke-section-nav" aria-label="'.kreaeatsText('KreaEatsWorkspaceSections').'">';
+        foreach (array('business'=>'KreaEatsBusinessSummary','products'=>'KreaEatsTopProducts',($detail ? 'orders' : 'settlements')=>'KreaEatsReconcilePayments','automation'=>'KreaEatsReconciliationTools') as $anchor=>$label) {
+            print '<a href="#'.$anchor.'">'.kreaeatsText($label).'</a>';
+        }
+        print '</nav>';
     }
 
     private function profitability(array $economics)
@@ -156,20 +175,14 @@ class KreaEatsWorkspace
         $archived = (int) $batch['superseded_by'] > 0;
         $canEdit = !$archived && $this->user->hasRight('kreaeats', 'reconcile');
         print '<a href="'.kreaeatsUrl().'">← '.kreaeatsText('KreaEatsAllSettlements').'</a><div class="ke-heading"><div><h2>'.KreaEatsView::movementPeriod($period).'</h2><p class="ke-muted">'.kreaeatsEscape($store['label']).' · '.count($rows).' '.kreaeatsText('KreaEatsReportLines').'</p></div>'.KreaEatsView::status($archived ? 'archived' : $summary['state']).'</div>';
-        print KreaEatsView::statusHelp();
+        $this->sectionNavigation(true);
         $autoPlan = !$archived ? $this->service->automaticSalesPlan($id) : array();
-        if ($canEdit) { $this->automaticSalesForm($id, '', '', $autoPlan); }
-        if (!$archived) { $this->automaticBankForm($id, '', '', $this->service->automaticBankPlan($id)); }
-        if ($s['payout_ref'] === '') { print '<p class="ke-notice">'.kreaeatsText('KreaEatsPendingHelp').'</p>'; }
-        $difference = (int) $s['gross'] + (int) $s['fees'] + (int) $s['adjustments'] - (int) $s['net'];
-        print '<section class="ke-waterfall">';
-        foreach (array('KreaEatsSales'=>$s['gross'], 'KreaEatsFees'=>$s['fees'], 'KreaEatsAdjustments'=>$s['adjustments'], 'KreaEatsPayout'=>$s['net']) as $key=>$value) {
-            print '<div><span>'.kreaeatsText($key).'</span><strong>'.kreaeatsMoney($value).'</strong></div>';
-        }
-        print '</section>';
         $costs = $this->service->saleProfitability($s, $rows, $summary);
-        $this->profitability(KreaEatsProfitability::calculate($s + array('payouts'=>1), KreaEatsProfitability::components($rows)) + array('costs'=>$costs));
-        if ($difference) { print '<p class="ke-alert">'.kreaeatsText('KreaEatsArithmeticDifference').': '.kreaeatsMoney($difference).'</p>'; }
+        $economics = KreaEatsProfitability::calculate($s + array('payouts'=>1), KreaEatsProfitability::components($rows)) + array('costs'=>$costs,'report_period'=>$period);
+        $metric = GETPOST('productsort','aZ09') === 'quantity' ? 'quantity' : 'amount';
+        KreaEatsDashboardView::render($economics, $this->service->salesAnalytics($period['date_start'],$period['date_end'],$metric), array_replace($this->detailParams($id),array('productsort'=>$metric)));
+        if ($s['payout_ref'] === '') { print '<p class="ke-notice">'.kreaeatsText('KreaEatsPendingHelp').'</p>'; }
+        print '<div class="ke-section-title"><h2>'.kreaeatsText('KreaEatsReconcilePayments').'</h2><p>'.kreaeatsText('KreaEatsThreeChecks').'</p></div>';
         $kind = GETPOST('kind', 'aZ09');
         $showMatching = in_array($kind, array('sale','fee','bank'), true) || GETPOSTINT('orderrow') > 0;
         $kind = in_array($kind, array('sale','fee','bank'), true) ? $kind : 'bank';
@@ -184,9 +197,15 @@ class KreaEatsWorkspace
             print '<a class="ke-match-card'.($showMatching && $type === $kind ? ' is-selected' : '').'" href="'.kreaeatsUrl(array('id'=>$id, 'kind'=>$type)).'#matches"><span>'.kreaeatsText('KreaEatsMatch'.ucfirst($type)).'</span><strong>'.kreaeatsMoney($matched).' <small>/ '.kreaeatsMoney($expected).'</small></strong><div class="ke-meter"><span style="width:'.($expected > 0 ? min(100, max(0, (int) ($matched * 100 / $expected))) : 0).'%"></span></div><small>'.kreaeatsText($remaining ? 'KreaEatsRemaining' : 'KreaEatsComplete').($remaining ? ' '.kreaeatsMoney($remaining) : '').'</small></a>';
         }
         print '</section>';
-        $this->orders($s, $rows, $canEdit, $autoPlan, $summary, $costs);
         if ($canEdit && $showMatching) { $this->matching($s, $store, $period, $summary, $kind, $selected, $autoPlan[$sourceRow] ?? array()); }
+        $this->orders($s, $rows, $canEdit, $autoPlan, $summary, $costs);
+        print '<details class="ke-tools" id="automation"><summary>'.kreaeatsText('KreaEatsReconciliationTools').'</summary>';
+        if ($canEdit) { $this->automaticSalesForm($id, '', '', $autoPlan); }
+        if (!$archived) { $this->automaticBankForm($id, '', '', $this->service->automaticBankPlan($id)); }
+        print KreaEatsView::statusHelp();
+        $this->profitability($economics);
         $this->breakdown($rows);
+        print '</details>';
         print '<section class="ke-panel"><details'.($s['review_note'] ? ' open' : '').'><summary>'.kreaeatsText('KreaEatsExplanation').'</summary><p class="ke-muted">'.kreaeatsText('KreaEatsExplanationHelp').'</p><p>'.nl2br(kreaeatsEscape($s['review_note'])).'</p>';
         if ($canEdit) { print '<form method="post" class="ke-inline">'; kreaeatsPostFields('review', $id); print '<input name="reason" minlength="5" maxlength="2000" required aria-label="'.kreaeatsText('KreaEatsExplanation').'" placeholder="'.kreaeatsText('KreaEatsNotePlaceholder').'"><button>'.kreaeatsText('Save').'</button></form>'; }
         print '</details></section><section class="ke-panel"><details><summary>'.kreaeatsText('KreaEatsAudit').'</summary><p>'.kreaeatsText('KreaEatsEvidenceOnly').'</p><p>'.kreaeatsText('KreaEatsPayoutReference').': '.kreaeatsEscape($s['payout_ref']).'</p><p>'.kreaeatsText('KreaEatsUpdatedAt').' '.kreaeatsEscape($batch['datec']).'</p><table>';
@@ -295,7 +314,7 @@ class KreaEatsWorkspace
     private function detailParams($id)
     {
         $params = array('id'=>(int) $id);
-        foreach (array('kind','search','from','to','rowsort','rowdir','candidatesort','candidatedir') as $key) {
+        foreach (array('productsort','kind','search','from','to','rowsort','rowdir','candidatesort','candidatedir') as $key) {
             $value = GETPOST($key, 'alphanohtml');
             if ($value !== '') { $params[$key] = $value; }
         }

@@ -36,7 +36,7 @@ try {
     kreaeatsError($e);
 }
 require_once __DIR__.'/class/kreaeatsworkspace.class.php';
-kreaeatsHeader($langs->transnoentities('KreaEatsReconciliation'));
+kreaeatsHeader($langs->transnoentities($id ? 'KreaEatsPeriodDashboard' : 'KreaEatsGeneralDashboard'));
 try {
     $workspace = new KreaEatsWorkspace($service, $user);
     if ($id) { $workspace->detail($id); } else { $workspace->dashboard(); }

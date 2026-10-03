@@ -309,6 +309,48 @@ class KreaEatsService
         return $this->rows('SELECT b.rowid,b.fk_store,b.report_id,b.section_id,b.source_hash,b.date_start,b.date_end,b.datec,b.superseded_by,COUNT(s.rowid) as payouts FROM '.MAIN_DB_PREFIX.'kreaeats_batch b LEFT JOIN '.MAIN_DB_PREFIX.'kreaeats_settlement s ON s.fk_batch=b.rowid AND s.entity=b.entity WHERE b.entity='.$this->entity.($storeId ? ' AND b.fk_store='.(int) $storeId : '').' GROUP BY b.rowid ORDER BY b.rowid DESC');
     }
 
+    public function reportPeriod()
+    {
+        $rows = $this->rows('SELECT MIN(date_start) as date_start,MAX(date_end) as date_end FROM '.MAIN_DB_PREFIX.'kreaeats_batch WHERE entity='.$this->entity.' AND superseded_by=0');
+        return array('date_start'=>$rows[0]['date_start'] ?: date('Y-m-01'), 'date_end'=>$rows[0]['date_end'] ?: date('Y-m-d'));
+    }
+
+    /** Native declared/associated Uber invoices, counted once regardless of payment/link count. */
+    public function salesAnalytics($start, $end, $metric = 'amount')
+    {
+        global $conf;
+        $this->nativePermission('sale');
+        KreaEatsReport::date($start); KreaEatsReport::date($end);
+        if ($start > $end) { throw new RuntimeException('KreaEatsInvalidPeriod'); }
+        if ($conf->currency !== 'EUR') { throw new RuntimeException('KreaEatsInvalidStore'); }
+        $method = getDolGlobalInt('KREAEATS_UBER_PAYMENT_METHOD_ID');
+        $where = ' WHERE f.entity='.$this->entity.' AND f.fk_statut IN (1,2) AND f.type=0 AND f.total_ttc>0 AND (f.multicurrency_code IS NULL OR f.multicurrency_code=\'\' OR f.multicurrency_code=\'EUR\') AND f.datef>='.$this->str($start).' AND f.datef<='.$this->str($end);
+        if (!$this->user->hasRight('societe','client','voir')) {
+            $where .= ' AND EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'societe_commerciaux sc WHERE sc.fk_soc=f.fk_soc AND sc.fk_user='.(int) $this->user->id.')';
+        }
+        $declared = $method > 0 ? 'f.fk_mode_reglement='.$method.' OR EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'paiement_facture pf JOIN '.MAIN_DB_PREFIX.'paiement p ON p.rowid=pf.fk_paiement WHERE pf.fk_facture=f.rowid AND p.entity=f.entity AND p.fk_paiement='.$method.' AND pf.amount>0) OR ' : '';
+        $where .= ' AND ('.$declared."EXISTS (SELECT 1 FROM ".MAIN_DB_PREFIX."kreaeats_link l JOIN ".MAIN_DB_PREFIX."kreaeats_settlement s ON s.rowid=l.fk_settlement AND s.entity=l.entity JOIN ".MAIN_DB_PREFIX."kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE l.entity=f.entity AND l.kind='sale' AND l.fk_target=f.rowid AND l.active=1 AND b.superseded_by=0))";
+        $from = ' FROM '.MAIN_DB_PREFIX.'facture f';
+        $totals = $this->rows('SELECT COUNT(*) as invoices,COALESCE(SUM(f.total_ttc),0) as sales'.$from.$where)[0];
+        $monthly = strtotime($end) - strtotime($start) > 62 * 86400;
+        $date = $monthly ? "DATE_FORMAT(f.datef,'%Y-%m')" : 'f.datef';
+        $days = $this->rows('SELECT '.$date.' as date,COUNT(*) as invoices,SUM(f.total_ttc) as sales'.$from.$where.' GROUP BY '.$date.' ORDER BY '.$date);
+        foreach ($days as &$day) { $day['sales'] = KreaEatsReport::nativeCents($day['sales']); }
+        unset($day);
+        $result = array('date_start'=>$start, 'date_end'=>$end, 'invoices'=>(int) $totals['invoices'], 'sales'=>KreaEatsReport::nativeCents($totals['sales']), 'monthly'=>$monthly, 'days'=>$days, 'products'=>array(), 'can_products'=>$this->user->hasRight('produit','lire'), 'metric'=>$metric === 'quantity' ? 'quantity' : 'amount');
+        $result['average'] = $result['invoices'] ? (int) round($result['sales'] / $result['invoices']) : null;
+        if ($result['can_products']) {
+            $entities = array_filter(array_map('intval', explode(',', getEntity('product'))));
+            $productFrom = $from.' JOIN '.MAIN_DB_PREFIX.'facturedet d ON d.fk_facture=f.rowid JOIN '.MAIN_DB_PREFIX.'product p ON p.rowid=d.fk_product AND p.entity IN ('.($entities ? implode(',', $entities) : '0').')';
+            // Paid lines avoid counting both a menu and its zero-price POS components.
+            $products = $this->rows('SELECT p.rowid,p.ref,p.label,SUM(d.qty) as quantity,SUM(d.total_ttc) as amount,COUNT(DISTINCT f.rowid) as invoices'.$productFrom.$where.' AND d.qty>0 AND d.total_ttc>0 AND d.special_code=0 GROUP BY p.rowid,p.ref,p.label ORDER BY '.($result['metric'] === 'quantity' ? 'quantity' : 'amount').' DESC,p.rowid ASC'.$this->db->plimit(10));
+            foreach ($products as &$product) { $product['amount'] = KreaEatsReport::nativeCents($product['amount']); }
+            unset($product);
+            $result['products'] = $products;
+        }
+        return $result;
+    }
+
     public function dashboard($start, $end)
     {
         $totals = array('gross'=>0, 'fees'=>0, 'net'=>0, 'adjustments'=>0, 'bank'=>0);
@@ -321,6 +363,7 @@ class KreaEatsService
         }
         $totals['payouts'] = count($rows);
         $totals['profitability'] = KreaEatsProfitability::calculate($totals, $components);
+        $totals['profitability']['report_period'] = $rows ? array('date_start'=>min(array_column($rows,'date_start')), 'date_end'=>max(array_column($rows,'date_end'))) : null;
         $costs = array('state'=>'available', 'profit'=>0, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'sales_ht'=>0, 'rate'=>null);
         foreach ($rows as $row) {
             $s = $this->settlement($row['rowid']);

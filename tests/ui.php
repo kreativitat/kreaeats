@@ -34,6 +34,8 @@ class UiUser {
 }
 class UiService {
     public $restaurants = array(array('rowid'=>7, 'label'=>'Example restaurant', 'entity'=>42, 'store_uuid'=>'demo'));
+    public function reportPeriod() { return array('date_start'=>'2026-09-01','date_end'=>'2026-09-30'); }
+    public function salesAnalytics($start,$end,$metric='amount') { return array('date_start'=>$start,'date_end'=>$end,'invoices'=>2,'sales'=>3040,'average'=>1520,'monthly'=>false,'days'=>array(array('date'=>'2026-09-01','sales'=>3040,'invoices'=>2)),'can_products'=>true,'metric'=>$metric,'products'=>array(array('rowid'=>7,'ref'=>'DEMO','label'=>'Demo <burger>','quantity'=>2,'amount'=>3040,'invoices'=>2))); }
     public function stores() { return $this->restaurants; }
     public $populated = false;
     public $savedBatches = array();
@@ -209,4 +211,15 @@ $service->reverseSales=array();
 $_GET=array('id'=>1,'kind'=>'bank','candidatepage'=>999);
 $service->emptyCandidates=false;
 verifyUi(str_contains(renderPage('kreaeatsindex.php'),'Page 1 / 1 · 1 items in total'),'Candidate count and clamped page reflect complete result set');
-echo "43 UI checks passed using rendered page controllers.\n";
+$_GET=array('id'=>1,'kind'=>'sale','productsort'=>'quantity');
+$visual=renderPage('kreaeatsindex.php');
+verifyUi(str_contains($visual,'Uber · imported movement dates:') && str_contains($visual,'Dolibarr · invoice dates:'),'Different data sources show their actual date intervals');
+verifyUi(substr_count($visual,'<svg')===2 && str_contains($visual,'role="img"'),'Dashboard has two accessible charts');
+verifyUi(str_contains($visual,'Demo &lt;burger&gt;') && !str_contains($visual,'Demo <burger>'),'Product names are escaped');
+verifyUi(str_contains($visual,'productsort=amount') && str_contains($visual,'aria-current="true"'),'Product ranking switch retains navigation');
+verifyUi(strpos($visual,'id="matches"')<strpos($visual,'id="orders"'),'Explicit document search appears before the long ledger');
+verifyUi(str_contains($visual,'<details class="ke-tools" id="automation">') && strpos($visual,'id="business"')<strpos($visual,'id="automation"'),'Business summary leads; matching explanations are collapsed');
+$_GET=array('range'=>'all');
+$history=renderPage('kreaeatsindex.php');
+verifyUi(str_contains($history,'name="end" value="2026-09-30"'),'General dashboard supports all imported history');
+echo "50 UI checks passed using rendered page controllers.\n";
