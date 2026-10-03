@@ -147,6 +147,8 @@ try {
     $conf->global->KREAEATS_UBER_PROPERTY_ID=74;
     check(count($service->candidates('fee',$store))===1,'Configured Uber supplier only');
     check(count($service->candidates('bank',$store))===1,'Bank inherits entity from account');
+    check(count($service->candidates('sale',$store,'',0,false,array('sort'=>'amount;DROP TABLE facture','direction'=>'bad')))===1,'Unknown candidate sort cannot enter SQL');
+
     $nativeBefore=array();
     foreach (array('facture','facture_fourn','bank') as $table) { $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.$table); $nativeBefore[$table]=array(); while($r=$db->fetch_array($q)) {$nativeBefore[$table][]=$r;} }
     $hash=function($kind,$target)use($service,$store){return hash('sha256',json_encode($service->candidates($kind,$store,'',$target)[0],JSON_THROW_ON_ERROR));};
@@ -167,6 +169,9 @@ try {
     check($service->summary($service->settlement($id))['state']==='matched','Complete reviewed settlement');
     sql('UPDATE '.MAIN_DB_PREFIX.'facture SET total_ttc=149 WHERE rowid=11');
     check($service->summary($service->settlement($id))['state']==='stale','Native amount change invalidates evidence');
+    $linkStatus=$service->summary($service->settlement($id))['link_status'];
+    check(count(array_filter($linkStatus,fn($status)=>$status['stale']))>0,'Unified table receives per-document stale evidence');
+
     sql('UPDATE '.MAIN_DB_PREFIX.'facture SET total_ttc=150 WHERE rowid=11');
     $link=$service->links($id)[0];
     $service->unlink($id,$link['rowid'],'Corrected allocation');
@@ -233,6 +238,17 @@ try {
     $first=$service->settlements(0,0,'2027-01-01','2027-01-01');$second=$service->settlements(0,50,'2027-01-01','2027-01-01');
     check(count($first)===51 && count($second)===5 && count(array_unique(array_merge(array_column(array_slice($first,0,50),'rowid'),array_column($second,'rowid'))))===55,'Movement filtering happens before pagination with no missing groups');
     check($service->dashboard('2027-01-01','2027-01-01')['net']===55*1235,'Dashboard totals cover all filtered pages');
+    $oldestId=(int) end($second)['rowid'];
+    sql('UPDATE '.MAIN_DB_PREFIX.'kreaeats_settlement SET net=net+1 WHERE rowid='.$oldestId.' AND entity=42');
+    $sortService=new KreaEatsService($db,$user,42);
+    $priority=$sortService->settlements(0,0,'2027-01-01','2027-01-01','priority','asc');
+    check((int)$priority[0]['rowid']===$oldestId && $priority[0]['_summary']['state']==='investigate','Problem on a later payout page sorts first across the full period');
+    check(count($other->settlements(0,0,'2027-01-01','2027-01-01','priority','asc'))===0,'Priority sorting remains entity scoped');
+    sql('UPDATE '.MAIN_DB_PREFIX.'kreaeats_settlement SET net=net-1 WHERE rowid='.$oldestId.' AND entity=42');
+    for($n=0;$n<55;$n++) { sql('INSERT INTO '.MAIN_DB_PREFIX."bank (rowid,label,num_chq,amount,dateo,fk_account) VALUES (".(9000+$n).",'SORT-".$n."','',".($n+1).",'2027-04-01',7)"); }
+    $sortedCandidates=$service->candidates('bank',$store,'SORT-',0,false,array('sort'=>'amount','direction'=>'asc','offset'=>50));
+    check(count($sortedCandidates)===5 && (int)$sortedCandidates[0]['rowid']===9050,'Candidate amount sorting happens before pagination');
+
     $autoSource=$new;$autoSource['meta']['id']='auto-sales';$autoSource['meta']['start_date']='2027-02-01';$autoSource['meta']['end_date']='2027-02-07';$autoSource['rows']=array();
     foreach (array('AUTO-A','AUTO-B','AUTO-C','AUTO-D','AUTO-Z') as $code) {
         $r=paymentFixture($uuid);$r['Order ID']='#'.$code;$r['Workflow ID']='workflow-'.$code;$r['Order Date']='2/1/27';$r['Payout reference ID']='AUTO-PAYOUT';$autoSource['rows'][]=$r;

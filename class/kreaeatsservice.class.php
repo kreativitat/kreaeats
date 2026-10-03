@@ -221,9 +221,25 @@ class KreaEatsService
         });
     }
 
-    public function settlements($storeId = 0, $offset = 0, $start = '', $end = '')
+    public function settlements($storeId = 0, $offset = 0, $start = '', $end = '', $sort = 'date', $direction = 'desc')
     {
-        return array_slice($this->periodSettlements($storeId, $start, $end), max(0, (int) $offset), 51);
+        $rows = $this->periodSettlements($storeId, $start, $end);
+        $sort = in_array($sort, array('date', 'amount', 'priority'), true) ? $sort : 'date';
+        $sign = $direction === 'asc' ? 1 : -1;
+        $priorities = array('stale'=>0, 'investigate'=>1, 'review'=>2, 'pending'=>3, 'explained'=>4, 'matched'=>5);
+        if ($sort === 'priority') {
+            foreach ($rows as &$row) {
+                $row['_summary'] = $this->summary($this->settlement($row['rowid']));
+                $row['_priority'] = $priorities[$row['_summary']['state']] ?? 2;
+            }
+            unset($row);
+        }
+        usort($rows, static function ($a, $b) use ($sort, $sign) {
+            $result = $sort === 'amount' ? ((int) $a['net'] <=> (int) $b['net'])
+                : ($sort === 'priority' ? ($a['_priority'] <=> $b['_priority']) : strcmp($a['date_end'], $b['date_end']));
+            return $sign * $result ?: strcmp($b['date_end'], $a['date_end']) ?: ((int) $b['rowid'] <=> (int) $a['rowid']);
+        });
+        return array_slice($rows, max(0, (int) $offset), 51);
     }
 
     /** Share the same movement-period selection between totals and paginated rows. */
@@ -356,6 +372,11 @@ class KreaEatsService
                 $order = 'CASE WHEN '.$amountColumn.'='.$this->str(KreaEatsReport::money((int) $filters['amount'])).' THEN 0 ELSE 1 END,'.$order;
             }
             if ($kind === 'bank' && isset($filters['exact_amount'])) { $where .= ' AND t.amount='.$this->str(KreaEatsReport::money((int) $filters['exact_amount'])); }
+            // Only whitelisted expressions enter ORDER BY; sorting precedes pagination.
+            $sortColumns = array('ref'=>'t.'.($kind === 'bank' ? 'label' : 'ref'), 'date'=>$dateColumn, 'amount'=>($kind === 'bank' ? 't.amount' : 't.total_ttc'));
+            if (isset($sortColumns[$filters['sort'] ?? ''])) {
+                $order = $sortColumns[$filters['sort']].(($filters['direction'] ?? '') === 'asc' ? ' ASC' : ' DESC').',t.rowid DESC';
+            }
             $offset = max(0, (int) ($filters['offset'] ?? 0));
         }
         $rows = $this->rows($sql.$where.' ORDER BY '.$order.$this->db->plimit($filters ? 51 : 50, $offset).($lock ? ' FOR UPDATE' : ''));
@@ -380,22 +401,28 @@ class KreaEatsService
         $store = $this->store($settlement['fk_store']);
         $allocated = array('sale' => 0, 'fee' => 0, 'bank' => 0);
         $stale = false;
+        $linkStatus = array();
         foreach ($this->links($settlement['rowid']) as $link) {
+            $linkStale = false;
+            $visible = false;
             $allocated[$link['kind']] += (int) $link['amount'];
             try {
                 $current = $this->candidates($link['kind'], $store, '', $link['fk_target']);
+                $visible = !empty($current);
                 $snapshot = json_decode($link['snapshot_json'], true);
                 $matching = $snapshot['_matching'] ?? null;
                 unset($snapshot['_matching']);
-                if ($matching !== null && ($this->saleTimes(array((int) $link['fk_target']))[$link['fk_target']] ?? '') !== $matching['sale_time']) { $stale = true; }
+                if ($matching !== null && ($this->saleTimes(array((int) $link['fk_target']))[$link['fk_target']] ?? '') !== $matching['sale_time']) { $linkStale = true; }
                 if (!$current || $snapshot !== $current[0]) {
-                    $stale = true;
+                    $linkStale = true;
                 }
             } catch (RuntimeException $e) {
-                $stale = true;
+                $linkStale = true;
             }
+            $stale = $stale || $linkStale;
+            $linkStatus[(int) $link['rowid']] = array('visible'=>$visible, 'stale'=>$linkStale);
         }
-        return array('allocated' => $allocated, 'state' => KreaEatsReport::status($settlement, $allocated, $stale));
+        return array('allocated' => $allocated, 'state' => KreaEatsReport::status($settlement, $allocated, $stale), 'link_status'=>$linkStatus);
     }
 
     public function allocate($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow = 0, $requestKey = '')

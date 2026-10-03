@@ -41,9 +41,10 @@ class UiService {
     public function batches($store=0) { return $this->savedBatches; }
     public $refund = false;
     public function settlement($id) { $r=paymentFixture(); if ($this->refund) { $r['Chargeback Amount (incl. VAT)']='-8.97'; $r['Total Order (incl VAT)']='-8.97'; $r['Order Status']='Refund'; $r['Other payments description']='Provider <description>'; }$g=KreaEatsPayment::normalize(array_keys($r),array($r),KreaEatsPayment::mapping($r['Store UUID']))[0];return $g+array('rowid'=>1,'fk_store'=>7,'review_note'=>'','evidence_json'=>json_encode($g['rows'])); }
-    public function summary($s) { return array('state'=>'review','allocated'=>array('sale'=>0,'fee'=>0,'bank'=>0)); }
+    public function summary($s) { return array('state'=>'review','allocated'=>array('sale'=>0,'fee'=>0,'bank'=>0), 'link_status'=>array(1=>array('visible'=>true,'stale'=>false))); }
     public function provenance($id) { return array('date_start'=>'2026-09-01','date_end'=>'2026-09-30','superseded_by'=>0,'datec'=>'2026-09-08 09:00:00'); }
-    public function links($id) { return array(); }
+    public $savedLinks = array();
+    public function links($id) { return $this->savedLinks; }
     public function history($id) { return array(); }
     public $codesEnabled = false;
     public $approximate = false;
@@ -58,7 +59,8 @@ class UiService {
         return $this->codesEnabled ? array(1=>array('state'=>'ready')) : array();
     }
 
-    public function candidates(...$args) { return array(array('rowid'=>31,'ref'=>'Uber transfer <demo>','external_ref'=>'PAY-DEMO','document_date'=>'2026-09-08','amount'=>'12.35')); }
+    public $emptyCandidates = false;
+    public function candidates(...$args) { if ($this->emptyCandidates) { return array(); } return array(array('rowid'=>31,'ref'=>'Uber transfer <demo>','external_ref'=>'PAY-DEMO','document_date'=>'2026-09-08','amount'=>'12.35')); }
     public function availableAmount($kind,$id,$amount) { return 1235; }
 
     public function store($id) {
@@ -118,7 +120,7 @@ $service->populated = true;
 $populated = renderPage('kreaeatsindex.php');
 verifyUi(str_contains($populated, '12,35 €') && str_contains($populated, 'Review payout'), 'Live renderer shows evidence totals');
 verifyUi(str_contains($populated, '01/09/2026 — 01/09/2026'), 'Overview shows movement dates');
-$_GET = array('id'=>1);
+$_GET = array('id'=>1,'kind'=>'bank');
 $detail = renderPage('kreaeatsindex.php');
 verifyUi(str_contains($detail, 'name="amount"') && str_contains($detail, 'value="12.35"') && str_contains($detail, 'fixture-csrf-token'), 'Matching amount and CSRF are present');
 verifyUi(!str_contains($detail, '<demo>') && str_contains($detail, '&lt;demo&gt;'), 'Provider and document text escaped');
@@ -152,6 +154,26 @@ verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="al
 verifyUi(str_contains($automatic, 'name="action" value="autobank"') && str_contains($automatic, 'No bank receipt with this full payout reference'), 'Bank action explains missing evidence');
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="autobank"'), 'Read-only users cannot run bank matching');
 $user->canReconcile = true;
+
+$_GET = array('id'=>1);
+$closedSearch = renderPage('kreaeatsindex.php');
+verifyUi(str_contains($closedSearch, 'Movements and reconciliation') && !str_contains($closedSearch, 'id="matches"'), 'Default detail has one ledger and no unsolicited document search');
+$service->savedLinks = array(array('rowid'=>1,'kind'=>'sale','source_row'=>1,'fk_target'=>31,'amount'=>1520,'snapshot_json'=>json_encode(array('ref'=>'Linked sale <demo>'))));
+$linkedPage = renderPage('kreaeatsindex.php');
+verifyUi(substr_count($linkedPage, 'Linked sale &lt;demo&gt;') === 1 && !str_contains($linkedPage, '<h2>'.$langs->transnoentities('KreaEatsLinkedEvidence')), 'Linked sale appears once with its source and no separate association table');
+verifyUi(str_contains($linkedPage, 'name="action" value="unlink"') && str_contains($linkedPage, 'fixture-csrf-token'), 'Unified linked document retains protected unlink action');
+$user->canReconcile=false;
+verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="unlink"'), 'Read-only unified table has no unlink control');
+$user->canReconcile=true;$service->savedLinks=array();
+$_GET=array('id'=>1,'kind'=>'bank','rowsort'=>'date','rowdir'=>'desc');$service->emptyCandidates=true;
+$emptySearch=renderPage('kreaeatsindex.php');$searchPart=substr($emptySearch,strpos($emptySearch,'id="matches"'));
+verifyUi(str_contains($searchPart,'No bank receipts match these filters') && !str_contains(substr($searchPart,0,strpos($searchPart,'</section>')), '<table'), 'Empty bank search has guidance rather than empty table headers');
+verifyUi(str_contains($searchPart,'allreceipts=1') && str_contains($searchPart,'class="ke-search-form"'), 'Empty bank search offers wider amounts and structured filters');
+verifyUi(str_contains($searchPart,'name="rowsort" value="date"') && str_contains($emptySearch,'aria-sort="descending"'), 'Sorting remains selected across the search form');
+$service->emptyCandidates=false;$_GET=array('id'=>1,'kind'=>'bank','search'=>'REF','from'=>'2026-09-01','to'=>'2026-09-30','allreceipts'=>1,'candidatesort'=>'amount','candidatedir'=>'asc');
+$sortedSearch=renderPage('kreaeatsindex.php');
+verifyUi(str_contains($sortedSearch,'candidatesort=amount&amp;candidatedir=desc') && str_contains($sortedSearch,'search=REF') && str_contains($sortedSearch,'allreceipts=1'), 'Candidate sort links toggle direction and preserve filters');
+
 $_GET = array();$service->populated=false;
 KreaEatsConnector::$offline=true;
 $service->savedBatches=array(array('report_id'=>'saved-report','superseded_by'=>0,'payouts'=>0,'date_start'=>'2026-09-01','date_end'=>'2026-09-07','datec'=>'2026-09-08'));
@@ -164,4 +186,4 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'), $langs->transnoentities('
 if (isset($argv[1])) {
     file_put_contents($argv[1], '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KreaEats UI verification</title><style>body{font-family:Arial,sans-serif;margin:24px;background:#fafbfa}'.file_get_contents(dirname(__DIR__).'/css/kreaeats.css').'</style><body><p style="padding:12px;background:#fff1df">DESIGN VERIFICATION · FICTIONAL DATA · Production uses the same PHP views.</p>'.$populated.$detail.$import.'</body></html>');
 }
-echo "27 UI checks passed using rendered page controllers.\n";
+echo "35 UI checks passed using rendered page controllers.\n";
