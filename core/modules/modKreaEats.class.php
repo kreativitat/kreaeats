@@ -35,7 +35,7 @@ class modKreaEats extends DolibarrModules
         $this->description = 'KreaEatsDescription';
         $this->editor_name = 'Kreativität Works';
         $this->editor_url = 'https://kreativitat.com';
-        $this->version = '1.17.0';
+        $this->version = '1.18.0';
         $this->const_name = 'MAIN_MODULE_KREAEATS';
         $this->picto = 'fa-utensils';
         $this->module_parts = array();
@@ -56,12 +56,16 @@ class modKreaEats extends DolibarrModules
             $this->rights[] = array($this->numero * 10 + count($this->rights) + 1, $label, 0, 0, $code);
         }
         $this->menu = array(array(
-            'fk_menu' => 'fk_mainmenu=billing', 'type' => 'left', 'titre' => 'KreaEatsDisplayName',
+            'fk_menu' => 'fk_mainmenu=billing', 'type' => 'left', 'titre' => 'KreaEatsWeeksMenu',
             'prefix' => img_picto('', $this->picto, 'class="paddingright pictofixedwidth"'),
-            'mainmenu' => 'billing', 'leftmenu' => '', 'url' => '/kreaeats/kreaeatsindex.php?mainmenu=billing&leftmenu=',
+            'mainmenu' => 'billing', 'leftmenu' => 'kreaeatsweeks', 'url' => '/kreaeats/kreaeatsindex.php?mainmenu=billing&leftmenu=kreaeatsweeks&view=weeks',
             'langs' => 'kreaeats@kreaeats', 'position' => 1065,
             'enabled' => "isModEnabled('kreaeats')", 'perms' => '$user->hasRight("kreaeats", "read")',
             'target' => '', 'user' => 0
+        ));
+        $this->menu[] = array_replace($this->menu[0], array(
+            'titre'=>'KreaEatsOverviewMenu', 'leftmenu'=>'kreaeatsoverview',
+            'url'=>'/kreaeats/kreaeatsindex.php?mainmenu=billing&leftmenu=kreaeatsoverview', 'position'=>1066
         ));
     }
 

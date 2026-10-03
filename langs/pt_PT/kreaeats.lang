@@ -417,3 +417,14 @@ KreaEatsAnalysisDisabled=A análise de IA está desativada ou não tem permissã
 KreaEatsAnalysisEmpty=Ainda não existem relatórios Uber nesta semana para analisar.
 KreaEatsAnalysisPending=Esta análise já está em processamento. Consulte novamente para obter o resultado guardado.
 KreaEatsAnalysisFailed=A tentativa de análise falhou. Não será repetida automaticamente para estes dados.
+
+KreaEatsWeeksMenu=UberEats · Semanas
+KreaEatsOverviewMenu=UberEats · Período geral
+KreaEatsWeeklyDashboard=Painel semanal
+KreaEatsWeekNavigation=Navegar entre semanas
+KreaEatsPreviousWeek=Semana anterior
+KreaEatsNextWeek=Semana seguinte
+KreaEatsLatestWeek=Última semana disponível
+KreaEatsWeekNavigationHelp=Navegue pelos períodos importados, do mais recente para o mais antigo. As datas mostram a cobertura disponível; uma semana pode estar incompleta.
+KreaEatsNoWeeks=Ainda não existem semanas disponíveis
+KreaEatsNoWeeksHelp=Carregue os relatórios em Dados Uber para consultar os painéis semanais.

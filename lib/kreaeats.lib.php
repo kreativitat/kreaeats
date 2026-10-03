@@ -44,11 +44,14 @@ function kreaeatsHeader($title)
     llxHeader('', $title, '', '', 0, 0, array(), array('/kreaeats/css/kreaeats.css?v='.filemtime(__DIR__.'/../css/kreaeats.css')));
     print '<div class="ke-app"><header class="ke-header"><div><span class="ke-eyebrow">'.kreaeatsText('KreaEatsDisplayName').'</span><h1>'.kreaeatsEscape($title).'</h1><p class="ke-context">'.kreaeatsEscape($mysoc->name ?? '').'</p></div></header><nav class="ke-tabs" aria-label="'.kreaeatsText('KreaEatsDisplayName').'">';
     $current = basename($_SERVER['PHP_SELF']);
-    foreach (array('kreaeatsindex.php' => 'KreaEatsWorkspace', 'import.php' => 'KreaEatsImport') as $path => $label) {
-        if ($path === 'import.php' && !$user->hasRight('kreaeats', 'import')) {
-            continue;
-        }
-        print '<a'.($current === $path ? ' aria-current="page"' : '').' href="'.kreaeatsEscape(dol_buildpath('/kreaeats/'.$path, 1).'?mainmenu=billing&leftmenu=').'">'.kreaeatsText($label).'</a>';
+    $weekly = GETPOSTINT('id') > 0 || GETPOST('view', 'aZ09') === 'weeks';
+    foreach (array(
+        array('kreaeatsindex.php', array('view'=>'weeks'), 'KreaEatsWeeklyDashboard', $current === 'kreaeatsindex.php' && $weekly),
+        array('kreaeatsindex.php', array(), 'KreaEatsGeneralDashboard', $current === 'kreaeatsindex.php' && !$weekly),
+        array('import.php', array(), 'KreaEatsImport', $current === 'import.php')
+    ) as $tab) {
+        if ($tab[0] === 'import.php' && !$user->hasRight('kreaeats', 'import')) { continue; }
+        print '<a'.($tab[3] ? ' aria-current="page"' : '').' href="'.kreaeatsUrl($tab[1], $tab[0]).'">'.kreaeatsText($tab[2]).'</a>';
     }
     print '</nav>';
 
@@ -74,7 +77,8 @@ function kreaeatsAdminPrepareHead()
 /** Build escaped same-module navigation, always retaining native Billing context. */
 function kreaeatsUrl(array $params = array(), $page = 'kreaeatsindex.php')
 {
-    return kreaeatsEscape(dol_buildpath('/kreaeats/'.$page, 1).'?'.http_build_query(array('mainmenu'=>'billing', 'leftmenu'=>'') + $params));
+    $leftmenu = $page === 'kreaeatsindex.php' ? (!empty($params['id']) || ($params['view'] ?? '') === 'weeks' ? 'kreaeatsweeks' : 'kreaeatsoverview') : '';
+    return kreaeatsEscape(dol_buildpath('/kreaeats/'.$page, 1).'?'.http_build_query(array('mainmenu'=>'billing', 'leftmenu'=>$leftmenu) + $params));
 }
 
 function kreaeatsMoney($cents)

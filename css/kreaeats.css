@@ -57,3 +57,10 @@
 .ke-analysis-grid p { white-space:pre-line; line-height:1.65; overflow-wrap:anywhere; }
 .ke-analysis-result[hidden] { display:none; }
 @media(max-width:700px) { .ke-analysis-grid { grid-template-columns:minmax(0,1fr); } }
+
+.ke-week-nav { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:18px 0 8px; }
+.ke-week-nav .ke-button { display:flex; flex-direction:column; gap:5px; min-width:160px; text-align:center; }
+.ke-week-nav small { font-size:12px; font-weight:normal; }
+.ke-week-disabled { opacity:.45; cursor:default; }
+.ke-week-latest { margin-left:auto; }
+@media(max-width:600px) { .ke-week-nav .ke-button { min-width:0; flex:1; } .ke-week-latest { width:100%; margin:0; text-align:center; } }

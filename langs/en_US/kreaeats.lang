@@ -418,3 +418,14 @@ KreaEatsAnalysisDisabled=AI analysis is disabled or you do not have permission t
 KreaEatsAnalysisEmpty=There are no Uber reports for this week yet.
 KreaEatsAnalysisPending=This analysis is already processing. Check again to retrieve the saved result.
 KreaEatsAnalysisFailed=The analysis attempt failed. It will not be repeated automatically for these data.
+
+KreaEatsWeeksMenu=UberEats · Weeks
+KreaEatsOverviewMenu=UberEats · General period
+KreaEatsWeeklyDashboard=Weekly dashboard
+KreaEatsWeekNavigation=Browse weeks
+KreaEatsPreviousWeek=Previous week
+KreaEatsNextWeek=Next week
+KreaEatsLatestWeek=Latest available week
+KreaEatsWeekNavigationHelp=Browse imported periods from newest to oldest. Dates show available coverage; a week may be incomplete.
+KreaEatsNoWeeks=No weeks available yet
+KreaEatsNoWeeksHelp=Load reports in Uber data to view weekly dashboards.

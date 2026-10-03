@@ -9,6 +9,7 @@
 require_once __DIR__.'/kreaeatsledger.class.php';
 require_once __DIR__.'/kreaeatsdashboardview.class.php';
 require_once __DIR__.'/kreaeatsanalysis.class.php';
+require_once __DIR__.'/kreaeatsnavigation.class.php';
 
 /** Business workspace backed only by current-entity persisted evidence. */
 class KreaEatsWorkspace
@@ -177,6 +178,7 @@ class KreaEatsWorkspace
         $archived = (int) $batch['superseded_by'] > 0;
         $canEdit = !$archived && $this->user->hasRight('kreaeats', 'reconcile');
         print '<a href="'.kreaeatsUrl().'">← '.kreaeatsText('KreaEatsAllSettlements').'</a><div class="ke-heading"><div><h2>'.KreaEatsView::movementPeriod($period).'</h2><p class="ke-muted">'.kreaeatsEscape($store['label']).' · '.count($rows).' '.kreaeatsText('KreaEatsReportLines').'</p></div>'.KreaEatsView::status($archived ? 'archived' : $summary['state']).'</div>';
+        KreaEatsNavigation::render($this->service, $id);
         $this->sectionNavigation(true);
         $autoPlan = !$archived ? $this->service->automaticSalesPlan($id) : array();
         $costs = $this->service->saleProfitability($s, $rows, $summary);

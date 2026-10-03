@@ -36,10 +36,18 @@ try {
     kreaeatsError($e);
 }
 require_once __DIR__.'/class/kreaeatsworkspace.class.php';
-kreaeatsHeader($langs->transnoentities($id ? 'KreaEatsPeriodDashboard' : 'KreaEatsGeneralDashboard'));
+$weekly = $id > 0 || GETPOST('view', 'aZ09') === 'weeks';
+kreaeatsHeader($langs->transnoentities($weekly ? 'KreaEatsWeeklyDashboard' : 'KreaEatsGeneralDashboard'));
 try {
     $workspace = new KreaEatsWorkspace($service, $user);
-    if ($id) { $workspace->detail($id); } else { $workspace->dashboard(); }
+    if ($weekly && !$id) {
+        $navigation = KreaEatsNavigation::periods($service);
+        $id = (int) ($navigation['current']['rowid'] ?? 0);
+    }
+    if ($id) { $workspace->detail($id); }
+    elseif ($weekly) {
+        print '<section class="ke-empty"><h2>'.kreaeatsText('KreaEatsNoWeeks').'</h2><p>'.kreaeatsText('KreaEatsNoWeeksHelp').'</p></section>';
+    } else { $workspace->dashboard(); }
 } catch (Throwable $e) {
     kreaeatsError($e);
     print '<section class="ke-notice">'.kreaeatsText('KreaEatsUnavailable').'</section>';
