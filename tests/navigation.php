@@ -35,5 +35,13 @@ verifyUi(str_contains($html,'No weeks available yet') && !str_contains($html,'ke
 $service->populated=true;
 $html=renderPage('kreaeatsindex.php');
 verifyUi(str_contains($html,'ke-week-nav') && str_contains($html,'Weekly dashboard'), 'Weekly landing resolves latest detail');
-verifyUi(str_contains(kreaeatsUrl(array('id'=>1)),'leftmenu=kreaeatsweeks') && str_contains(kreaeatsUrl(),'leftmenu=kreaeatsoverview'), 'Links retain distinct menu context');
+verifyUi(str_contains(kreaeatsUrl(array('id'=>1)),'leftmenu=kreaeats') && str_contains(kreaeatsUrl(),'view=overview'), 'Links retain parent menu context and explicit general view');
 echo "11 navigation and route checks passed.\n";
+
+$_GET=array('leftmenu'=>'kreaeats');
+verifyUi(kreaeatsIsWeekly(), 'Parent leftmenu alone opens weeks');
+$_GET=array('leftmenu'=>'kreaeats','view'=>'overview');
+verifyUi(!kreaeatsIsWeekly(), 'General submenu overrides weekly landing');
+$_GET=array();
+verifyUi(!kreaeatsIsWeekly(), 'Legacy bare URL remains general');
+echo "3 parent-menu routing checks passed.\n";

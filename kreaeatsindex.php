@@ -29,14 +29,14 @@ try {
             throw new RuntimeException('KreaEatsInvalidAllocation');
         }
         if (!in_array($action, array('autosales', 'autobank'), true)) { setEventMessages($langs->trans('KreaEatsSaved'), null, 'mesgs'); }
-        header('Location: '.dol_buildpath('/kreaeats/kreaeatsindex.php', 1).'?mainmenu=billing&leftmenu=&id='.$id.(!$id && in_array($action, array('autosales', 'autobank'), true) ? '&start='.rawurlencode(GETPOST('start', 'alphanohtml')).'&end='.rawurlencode(GETPOST('end', 'alphanohtml')) : ''));
+        header('Location: '.dol_buildpath('/kreaeats/kreaeatsindex.php', 1).'?mainmenu=billing&leftmenu=kreaeats&view='.($id ? 'weeks' : 'overview').'&id='.$id.(!$id && in_array($action, array('autosales', 'autobank'), true) ? '&start='.rawurlencode(GETPOST('start', 'alphanohtml')).'&end='.rawurlencode(GETPOST('end', 'alphanohtml')) : ''));
         exit;
     }
 } catch (Throwable $e) {
     kreaeatsError($e);
 }
 require_once __DIR__.'/class/kreaeatsworkspace.class.php';
-$weekly = $id > 0 || GETPOST('view', 'aZ09') === 'weeks';
+$weekly = kreaeatsIsWeekly();
 kreaeatsHeader($langs->transnoentities($weekly ? 'KreaEatsWeeklyDashboard' : 'KreaEatsGeneralDashboard'));
 try {
     $workspace = new KreaEatsWorkspace($service, $user);

@@ -44,7 +44,7 @@ function kreaeatsHeader($title)
     llxHeader('', $title, '', '', 0, 0, array(), array('/kreaeats/css/kreaeats.css?v='.filemtime(__DIR__.'/../css/kreaeats.css')));
     print '<div class="ke-app"><header class="ke-header"><div><span class="ke-eyebrow">'.kreaeatsText('KreaEatsDisplayName').'</span><h1>'.kreaeatsEscape($title).'</h1><p class="ke-context">'.kreaeatsEscape($mysoc->name ?? '').'</p></div></header><nav class="ke-tabs" aria-label="'.kreaeatsText('KreaEatsDisplayName').'">';
     $current = basename($_SERVER['PHP_SELF']);
-    $weekly = GETPOSTINT('id') > 0 || GETPOST('view', 'aZ09') === 'weeks';
+    $weekly = kreaeatsIsWeekly();
     foreach (array(
         array('kreaeatsindex.php', array('view'=>'weeks'), 'KreaEatsWeeklyDashboard', $current === 'kreaeatsindex.php' && $weekly),
         array('kreaeatsindex.php', array(), 'KreaEatsGeneralDashboard', $current === 'kreaeatsindex.php' && !$weekly),
@@ -65,7 +65,7 @@ function kreaeatsFooter()
 
 function kreaeatsPostFields($action, $id = 0)
 {
-    print '<input type="hidden" name="mainmenu" value="billing"><input type="hidden" name="leftmenu" value=""><input type="hidden" name="token" value="'.kreaeatsEscape(newToken()).'"><input type="hidden" name="action" value="'.kreaeatsEscape($action).'"><input type="hidden" name="id" value="'.(int) $id.'">';
+    print '<input type="hidden" name="mainmenu" value="billing"><input type="hidden" name="leftmenu" value="kreaeats"><input type="hidden" name="token" value="'.kreaeatsEscape(newToken()).'"><input type="hidden" name="action" value="'.kreaeatsEscape($action).'"><input type="hidden" name="id" value="'.(int) $id.'">';
 }
 
 function kreaeatsAdminPrepareHead()
@@ -77,12 +77,21 @@ function kreaeatsAdminPrepareHead()
 /** Build escaped same-module navigation, always retaining native Billing context. */
 function kreaeatsUrl(array $params = array(), $page = 'kreaeatsindex.php')
 {
-    $leftmenu = $page === 'kreaeatsindex.php' ? (!empty($params['id']) || ($params['view'] ?? '') === 'weeks' ? 'kreaeatsweeks' : 'kreaeatsoverview') : '';
-    return kreaeatsEscape(dol_buildpath('/kreaeats/'.$page, 1).'?'.http_build_query(array('mainmenu'=>'billing', 'leftmenu'=>$leftmenu) + $params));
+    if ($page === 'kreaeatsindex.php' && empty($params['id']) && empty($params['view'])) {
+        $params['view'] = 'overview';
+    }
+    return kreaeatsEscape(dol_buildpath('/kreaeats/'.$page, 1).'?'.http_build_query(array('mainmenu'=>'billing', 'leftmenu'=>'kreaeats') + $params));
 }
 
 function kreaeatsMoney($cents)
 {
     global $langs;
     return kreaeatsEscape(price(((int) $cents) / 100, 0, $langs, 1, 2, 2)).' €';
+}
+
+/** Explicit general links remain general; the parent menu opens the latest week. */
+function kreaeatsIsWeekly()
+{
+    return GETPOSTINT('id') > 0 || GETPOST('view', 'aZ09') === 'weeks'
+        || (GETPOST('leftmenu', 'aZ09') === 'kreaeats' && GETPOST('view', 'aZ09') !== 'overview');
 }
