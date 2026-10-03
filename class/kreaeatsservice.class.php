@@ -254,6 +254,14 @@ class KreaEatsService
         });
     }
 
+    /** Imported coverage is scoped to the active company and verified restaurant. */
+    public function importCoverage($storeId)
+    {
+        $this->permit('import');
+        $this->store($storeId);
+        return $this->rows('SELECT b.rowid,b.date_start,b.date_end,EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s WHERE s.entity=b.entity AND s.fk_batch=b.rowid AND (COALESCE(s.review_note,\'\')<>\'\' OR EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.active=1))) as protected FROM '.MAIN_DB_PREFIX.'kreaeats_batch b WHERE b.entity='.$this->entity.' AND b.fk_store='.(int) $storeId.' AND b.superseded_by=0 ORDER BY b.date_start,b.rowid');
+    }
+
     public function settlements($storeId = 0, $offset = 0, $start = '', $end = '', $sort = 'date', $direction = 'desc')
     {
         $rows = $this->periodSettlements($storeId, $start, $end);

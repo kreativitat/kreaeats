@@ -10,10 +10,12 @@ require_once __DIR__.'/class/kreaeatssync.class.php';
 require_once __DIR__.'/class/kreaeatsview.class.php';
 if (!$user->hasRight('kreaeats', 'import')) { accessforbidden(); }
 $stores = $service->stores();
-$storeId = GETPOSTINT('store');
+$requestMethod = $_SERVER['REQUEST_METHOD'] === 'POST' ? 2 : 1;
+$storeId = GETPOSTINT('store', $requestMethod);
 if (!$storeId && count($stores) === 1) { $storeId = (int) $stores[0]['rowid']; }
-$start = GETPOST('start', 'alphanohtml') ?: date('Y-m-d', strtotime('monday last week'));
-$end = GETPOST('end', 'alphanohtml') ?: date('Y-m-d', strtotime('sunday last week'));
+$start = GETPOST('start', 'alphanohtml', $requestMethod) ?: date('Y-m-d', strtotime('monday last week'));
+$end = GETPOST('end', 'alphanohtml', $requestMethod) ?: date('Y-m-d', strtotime('sunday last week'));
+$ajax = $_SERVER['REQUEST_METHOD'] === 'POST' && GETPOSTINT('ajax', 2) === 1;
 $result = null;
 $reports = array();
 $status = array();
@@ -25,15 +27,26 @@ try {
         $client = new KreaEatsConnector($conf->entity);
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $sync = new KreaEatsSync($service, $client);
-            $action = GETPOST('action', 'aZ09');
-            if ($action === 'sync') { $result = $sync->request($storeId, $start, $end, GETPOSTINT('refresh') === 1); }
-            elseif ($action === 'collect') { $result = $sync->collect($storeId, GETPOST('report', 'alphanohtml')); }
+            $action = GETPOST('action', 'aZ09', 2);
+            if ($action === 'plan' && $ajax) {
+                $result = array('plan'=>$sync->plan($storeId, $start, $end, GETPOSTINT('refresh', 2) === 1));
+            } elseif ($action === 'sync') { $result = $sync->request($storeId, $start, $end, GETPOSTINT('refresh', 2) === 1); }
+            elseif ($action === 'collect') { $result = $sync->collect($storeId, GETPOST('report', 'alphanohtml', 2)); }
             else { throw new RuntimeException('KreaEatsInvalidReport'); }
         }
+        if ($ajax) { header('Content-Type: application/json; charset=utf-8'); print json_encode($result + array('token'=>newToken()), JSON_THROW_ON_ERROR); exit; }
         $reports = array_values(array_filter($client->reports($store['store_uuid']), static function ($r) { return $r['report_type'] === 'PAYMENT_DETAILS_REPORT'; }));
         $status = $client->get('/status');
     }
-} catch (Throwable $e) { $error = $e; kreaeatsError($e); }
+} catch (Throwable $e) {
+    if ($ajax) {
+        $key = preg_match('/^KreaEats[A-Za-z]+$/D', $e->getMessage()) ? $e->getMessage() : 'KreaEatsUnexpectedError';
+        dol_syslog('KreaEats import: '.$key, LOG_WARNING);
+        http_response_code(422); header('Content-Type: application/json; charset=utf-8');
+        print json_encode(array('error'=>$langs->transnoentities($key), 'token'=>newToken()), JSON_THROW_ON_ERROR); exit;
+    }
+    $error = $e; kreaeatsError($e);
+}
 kreaeatsHeader($langs->transnoentities('KreaEatsImport'));
 if (!$stores) {
     print '<section class="ke-empty"><h2>'.kreaeatsText('KreaEatsNoRestaurants').'</h2><p>'.kreaeatsText('KreaEatsNoRestaurantsHelp').'</p></section>';
@@ -44,8 +57,11 @@ if (!$stores) {
         print '</nav>';
     }
     if ($result) {
-        $key = $result['state'] === 'imported' ? ($result['rows'] ? 'KreaEatsSyncDone' : 'KreaEatsNoMovements') : 'KreaEatsExport'.ucfirst($result['state']);
-        print '<section class="ke-notice" role="status"><strong>'.kreaeatsText($key).'</strong> '.($result['state'] === 'imported' ? '<a href="'.kreaeatsUrl().'">'.kreaeatsText('KreaEatsOpenWorkspace').'</a>' : kreaeatsText('KreaEatsWaitHelp')).'</section>';
+        foreach ($result['results'] ?? array($result) as $part) {
+            $key = $part['state'] === 'imported' ? ($part['rows'] ? 'KreaEatsSyncDone' : 'KreaEatsNoMovements') : 'KreaEatsExport'.ucfirst($part['state']);
+            print '<section class="ke-notice" role="status">'.(isset($part['start']) ? KreaEatsView::period($part['start'], $part['end']).' · ' : '').kreaeatsText($key).'</section>';
+        }
+        print '<a href="'.kreaeatsUrl(array('start'=>$start, 'end'=>$end)).'">'.kreaeatsText('KreaEatsOpenWorkspace').'</a>';
     }
     if (isset($result['automatic_bank'])) {
         $bank = $result['automatic_bank'];
@@ -58,9 +74,15 @@ if (!$stores) {
         if ($auto['failed']) { print '<p class="ke-alert">'.kreaeatsEscape($langs->transnoentities('KreaEatsAutoFailed', $auto['failed'])).'</p>'; }
     }
     if ($storeId && isset($store)) {
-        print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsFetchPeriod').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsSyncHelp').'</p><form method="post">';
+        print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsFetchPeriod').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsSyncHelp').'</p><form method="post" id="ke-range-import">';
+        $sixMonths = KreaEatsSync::shiftMonths(date('Y-m-d'), -6);
+        print '<button type="button" id="ke-six-months" data-start="'.$sixMonths.'" data-end="'.date('Y-m-d').'">'.kreaeatsText('KreaEatsLastSixMonths').'</button>';
         kreaeatsPostFields('sync');
-        print '<input type="hidden" name="store" value="'.$storeId.'"><div class="ke-toolbar"><label>'.kreaeatsText('DateStart').'<input type="date" name="start" required value="'.kreaeatsEscape($start).'"></label><label>'.kreaeatsText('DateEnd').'<input type="date" name="end" required max="'.date('Y-m-d').'" value="'.kreaeatsEscape($end).'"></label><button'.(empty($status['reporting_enabled']) ? ' disabled' : '').'>'.kreaeatsText('KreaEatsUpdateData').'</button></div><label class="ke-muted"><input type="checkbox" name="refresh" value="1"> '.kreaeatsText('KreaEatsRefreshExport').'</label></form></section>';
+        print '<input type="hidden" name="store" value="'.$storeId.'"><div class="ke-toolbar"><label>'.kreaeatsText('DateStart').'<input type="date" name="start" required max="'.date('Y-m-d').'" value="'.kreaeatsEscape($start).'"></label><label>'.kreaeatsText('DateEnd').'<input type="date" name="end" required max="'.date('Y-m-d').'" value="'.kreaeatsEscape($end).'"></label><button'.(empty($status['reporting_enabled']) ? ' disabled' : '').'>'.kreaeatsText('KreaEatsUpdateData').'</button></div><label class="ke-muted"><input type="checkbox" name="refresh" value="1"> '.kreaeatsText('KreaEatsRefreshExport').'</label></form></section>';
+        $labels = array('working'=>$langs->transnoentities('KreaEatsRangeWorking'), 'done'=>$langs->transnoentities('KreaEatsRangeDone'), 'error'=>$langs->transnoentities('KreaEatsRangeError'));
+        foreach (array('preserved','imported','pending','sending','available','unknown','collection_failed') as $state) { $labels[$state] = $langs->transnoentities('KreaEatsExport'.($state === 'collection_failed' ? 'Failed' : ucfirst($state))); }
+        print '<section id="ke-range-progress" class="ke-notice" hidden data-labels="'.kreaeatsEscape(json_encode($labels, JSON_THROW_ON_ERROR)).'"><p role="status"></p><ol></ol><a href="'.kreaeatsEscape(dol_buildpath('/kreaeats/import.php', 1).'?mainmenu=billing&leftmenu=&store='.$storeId).'">'.kreaeatsText('KreaEatsRefreshHistory').'</a></section>';
+        print '<script src="'.kreaeatsEscape(dol_buildpath('/kreaeats/js/import.js', 1)).'?v='.filemtime(__DIR__.'/js/import.js').'" defer></script>';
         if (!$error && empty($status['reporting_enabled'])) { print '<p class="ke-notice">'.kreaeatsText('KreaEatsReportingDisabled').'</p>'; }
         $batches = $service->batches($storeId);
         $imported = array();

@@ -8,6 +8,7 @@
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 require dirname(__DIR__).'/lib/kreaeats.lib.php';
 require dirname(__DIR__).'/class/kreaeatsreport.class.php';
+require dirname(__DIR__).'/class/kreaeatssync.class.php';
 require dirname(__DIR__).'/class/kreaeatsview.class.php';
 require dirname(__DIR__).'/class/kreaeatsworkspace.class.php';
 require __DIR__.'/payment-fixture.php';

@@ -209,6 +209,13 @@ try {
     rejects(fn()=>$service->allocate($oldId,'sale',11,1,'Archived write',$hash('sale',11),0,bin2hex(random_bytes(16))),'KreaEatsArchivedReport');
     $currentId=$service->settlements()[0]['rowid'];
     $service->review($currentId,'This period has been reviewed');
+    $coverage=$service->importCoverage(1);
+    $currentCoverage=array_values(array_filter($coverage,static fn($b)=>(int)$b['rowid']===$b2));
+    check(count($currentCoverage)===1 && (int)$currentCoverage[0]['protected']===1,'Reviewed coverage is protected and archived batches are excluded');
+    check(!in_array($b1,array_map('intval',array_column($coverage,'rowid')),true),'Archived batch is not coverage');
+    rejects(fn()=>$other->importCoverage(1),'KreaEatsNotFound');
+    $noImport=new TestUser();$noImport->denied=array('kreaeats.import');
+    rejects(fn()=>(new KreaEatsService($db,$noImport,42))->importCoverage(1),'KreaEatsForbidden');
     $new['meta']['id']='business-3'; rejects(fn()=>$service->import(1,$new,$profile),'KreaEatsReviewedPeriod');
     $new['meta']['id']='business-empty'; $new['meta']['start_date']='2026-11-01'; $new['meta']['end_date']='2026-11-07'; $new['rows']=array();
     $empty=$service->import(1,$new,$profile); check($service->import(1,$new,$profile)===$empty,'Empty export persists and deduplicates');
