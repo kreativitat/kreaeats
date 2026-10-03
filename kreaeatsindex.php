@@ -29,7 +29,7 @@ try {
             throw new RuntimeException('KreaEatsInvalidAllocation');
         }
         if (!in_array($action, array('autosales', 'autobank'), true)) { setEventMessages($langs->trans('KreaEatsSaved'), null, 'mesgs'); }
-        header('Location: '.dol_buildpath('/kreaeats/kreaeatsindex.php', 1).'?mainmenu=billing&leftmenu=kreaeats&view='.($id ? 'weeks' : 'overview').'&id='.$id.(!$id && in_array($action, array('autosales', 'autobank'), true) ? '&start='.rawurlencode(GETPOST('start', 'alphanohtml')).'&end='.rawurlencode(GETPOST('end', 'alphanohtml')) : ''));
+        header('Location: '.dol_buildpath('/kreaeats/kreaeatsindex.php', 1).'?mainmenu=billing&leftmenu=kreaeats&view='.($id ? 'settlement' : 'overview').'&id='.$id.(!$id && in_array($action, array('autosales', 'autobank'), true) ? '&start='.rawurlencode(GETPOST('start', 'alphanohtml')).'&end='.rawurlencode(GETPOST('end', 'alphanohtml')) : ''));
         exit;
     }
 } catch (Throwable $e) {
@@ -37,16 +37,20 @@ try {
 }
 require_once __DIR__.'/class/kreaeatsworkspace.class.php';
 $weekly = kreaeatsIsWeekly();
-kreaeatsHeader($langs->transnoentities($weekly ? 'KreaEatsWeeklyDashboard' : 'KreaEatsGeneralDashboard'));
+kreaeatsHeader($langs->transnoentities(kreaeatsIsSettlement() ? 'KreaEatsSettlementDashboard' : ($weekly ? 'KreaEatsWeeklyDashboard' : 'KreaEatsGeneralDashboard')));
 try {
     $workspace = new KreaEatsWorkspace($service, $user);
-    if ($weekly && !$id) {
-        $navigation = KreaEatsNavigation::periods($service);
-        $id = (int) ($navigation['current']['rowid'] ?? 0);
-    }
-    if ($id) { $workspace->detail($id); }
+    if (kreaeatsIsSettlement()) { $workspace->detail($id); }
     elseif ($weekly) {
-        print '<section class="ke-empty"><h2>'.kreaeatsText('KreaEatsNoWeeks').'</h2><p>'.kreaeatsText('KreaEatsNoWeeksHelp').'</p></section>';
+        $week = GETPOST('week', 'alphanohtml');
+        if ($id) {
+            // Validate ownership before resolving a legacy payout URL to a calendar week.
+            $source = $service->settlement($id);
+            $batch = $service->provenance($id);
+            $period = KreaEatsReport::movementPeriod(json_decode($source['evidence_json'], true, 32, JSON_THROW_ON_ERROR), $batch['date_start'], $batch['date_end']);
+            if ((int) $batch['superseded_by']) { $workspace->detail($id); }
+            else { $workspace->weekly($period['date_start']); }
+        } else { $workspace->weekly($week); }
     } else { $workspace->dashboard(); }
 } catch (Throwable $e) {
     kreaeatsError($e);

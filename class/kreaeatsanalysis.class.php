@@ -29,8 +29,8 @@ class KreaEatsAnalysis
         $start = date('Y-m-d', strtotime($date.' -'.((int) date('N', strtotime($date)) - 1).' days'));
         $sunday = date('Y-m-d', strtotime($start.' +6 days'));
         $end = min($sunday, date('Y-m-d'));
-        require_once __DIR__.'/../../kreaflow/class/KreaFlowEatsDashboard.class.php';
-        $week = (new KreaFlowEatsDashboard($service))->week($start, $end, 'amount');
+        require_once __DIR__.'/kreaeatsweek.class.php';
+        $week = (new KreaEatsWeek($service))->week($start, $end, 'amount');
         $week['period']['limited'] = $end !== $sunday;
         return $week;
     }

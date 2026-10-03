@@ -167,6 +167,52 @@ class KreaEatsWorkspace
         print '</nav>';
     }
 
+    /** Group dated movements across all active exports without merging financial evidence. */
+    public function weekly($date = '')
+    {
+        $navigation = KreaEatsNavigation::weeks($this->service, $date);
+        if (!$navigation['current']) {
+            print '<section class="ke-empty"><h2>'.kreaeatsText('KreaEatsNoWeeks').'</h2><p>'.kreaeatsText('KreaEatsNoWeeksHelp').'</p></section>';
+            return;
+        }
+        $start = $navigation['current'];
+        $end = date('Y-m-d', strtotime($start.' +6 days'));
+        $through = min($end, date('Y-m-d'));
+        $metric = GETPOST('productsort','aZ09') === 'quantity' ? 'quantity' : 'amount';
+        require_once __DIR__.'/kreaeatsweek.class.php';
+        $week = (new KreaEatsWeek($this->service))->week($start, $through, $metric);
+        print '<div class="ke-heading"><h2>'.kreaeatsEscape(date('d/m/Y',strtotime($start)).' — '.date('d/m/Y',strtotime($end))).'</h2></div>';
+        KreaEatsNavigation::renderWeek($navigation);
+        if ($through < $end) { print '<p class="ke-notice">'.kreaeatsText('KreaEatsWeekInProgress').' '.kreaeatsEscape(date('d/m/Y',strtotime($through))).'</p>'; }
+        $params = array('view'=>'weeks','week'=>$start,'productsort'=>$metric);
+        $economics = $week['economics'] + array('costs'=>$week['costs'],'report_period'=>array('date_start'=>$start,'date_end'=>$through));
+        KreaEatsDashboardView::render($economics, $week['analytics'], $params);
+        KreaEatsAnalysis::render($start, $through);
+        print '<section class="ke-panel" id="settlements"><h2>'.kreaeatsText('KreaEatsWeekSources').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsWeekSourcesHelp').'</p>';
+        if ($week['excluded_dates']) { print '<p class="ke-notice">'.kreaeatsText('KreaEatsWeekUndated').' '.(int) $week['excluded_dates'].'</p>'; }
+        $sort = $this->sortOptions('payout', array('priority','date','amount'), 'priority');
+        $rows = $week['payouts'];
+        $priorities = array('stale'=>0,'investigate'=>1,'review'=>2,'pending'=>3,'explained'=>4,'matched'=>5);
+        usort($rows, static function ($a, $b) use ($sort, $priorities) {
+            $result = $sort[0] === 'date' ? strcmp($a['start'],$b['start']) : ($sort[0] === 'amount' ? $a['week_net'] <=> $b['week_net'] : ($priorities[$a['state']] ?? 9) <=> ($priorities[$b['state']] ?? 9));
+            return ($sort[1] === 'desc' ? -1 : 1) * $result ?: $a['id'] <=> $b['id'];
+        });
+        $params += array('payoutsort'=>$sort[0],'payoutdir'=>$sort[1]);
+        $page = min(max(0, GETPOSTINT('page')), max(0, (int) ceil(count($rows)/50)-1));
+        $this->pagination($params, $page, count($rows));
+        if (!$rows) { print '<p>'.kreaeatsText('KreaEatsNoReportChart').'</p>'; }
+        else {
+            print '<div class="ke-scroll"><table><thead><tr>';
+            foreach (array('date'=>'KreaEatsSourcePeriod','amount'=>'KreaEatsWeekNet','priority'=>'Status',''=>'KreaEatsActions') as $field=>$label) { $this->sortHeading($label,$field,'payout',$sort,$params); }
+            print '</tr></thead><tbody>';
+            foreach (array_slice($rows,$page*50,50) as $row) {
+                print '<tr><td>'.kreaeatsEscape(date('d/m/Y',strtotime($row['start'])).' — '.date('d/m/Y',strtotime($row['end']))).'</td><td>'.kreaeatsMoney($row['week_net']).'</td><td>'.KreaEatsView::status($row['state']).'</td><td><a class="ke-button" href="'.kreaeatsUrl(array('id'=>$row['id'],'view'=>'settlement')).'">'.kreaeatsText('KreaEatsReconcile').'</a></td></tr>';
+            }
+            print '</tbody></table></div>';
+        }
+        print '</section>';
+    }
+
     public function detail($id)
     {
         $s = $this->service->settlement($id);
@@ -178,7 +224,7 @@ class KreaEatsWorkspace
         $archived = (int) $batch['superseded_by'] > 0;
         $canEdit = !$archived && $this->user->hasRight('kreaeats', 'reconcile');
         print '<a href="'.kreaeatsUrl().'">← '.kreaeatsText('KreaEatsAllSettlements').'</a><div class="ke-heading"><div><h2>'.KreaEatsView::movementPeriod($period).'</h2><p class="ke-muted">'.kreaeatsEscape($store['label']).' · '.count($rows).' '.kreaeatsText('KreaEatsReportLines').'</p></div>'.KreaEatsView::status($archived ? 'archived' : $summary['state']).'</div>';
-        KreaEatsNavigation::render($this->service, $id);
+        print '<p><a class="ke-button" href="'.kreaeatsUrl(array('view'=>'weeks','week'=>KreaEatsNavigation::monday($period['date_start']))).'">'.kreaeatsText('KreaEatsOpenCalendarWeek').'</a></p>';
         $this->sectionNavigation(true);
         $autoPlan = !$archived ? $this->service->automaticSalesPlan($id) : array();
         $costs = $this->service->saleProfitability($s, $rows, $summary);

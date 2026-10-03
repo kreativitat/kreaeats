@@ -46,8 +46,8 @@ function kreaeatsHeader($title)
     $current = basename($_SERVER['PHP_SELF']);
     $weekly = kreaeatsIsWeekly();
     foreach (array(
-        array('kreaeatsindex.php', array('view'=>'weeks'), 'KreaEatsWeeklyDashboard', $current === 'kreaeatsindex.php' && $weekly),
-        array('kreaeatsindex.php', array(), 'KreaEatsGeneralDashboard', $current === 'kreaeatsindex.php' && !$weekly),
+        array('kreaeatsindex.php', array('view'=>'weeks'), 'KreaEatsWeeklyDashboard', $current === 'kreaeatsindex.php' && ($weekly || kreaeatsIsSettlement())),
+        array('kreaeatsindex.php', array(), 'KreaEatsGeneralDashboard', $current === 'kreaeatsindex.php' && !$weekly && !kreaeatsIsSettlement()),
         array('import.php', array(), 'KreaEatsImport', $current === 'import.php')
     ) as $tab) {
         if ($tab[0] === 'import.php' && !$user->hasRight('kreaeats', 'import')) { continue; }
@@ -77,6 +77,7 @@ function kreaeatsAdminPrepareHead()
 /** Build escaped same-module navigation, always retaining native Billing context. */
 function kreaeatsUrl(array $params = array(), $page = 'kreaeatsindex.php')
 {
+    if ($page === 'kreaeatsindex.php' && !empty($params['id']) && empty($params['view'])) { $params['view'] = 'settlement'; }
     if ($page === 'kreaeatsindex.php' && empty($params['id']) && empty($params['view'])) {
         $params['view'] = 'overview';
     }
@@ -92,6 +93,15 @@ function kreaeatsMoney($cents)
 /** Explicit general links remain general; the parent menu opens the latest week. */
 function kreaeatsIsWeekly()
 {
+    if (kreaeatsIsSettlement()) { return false; }
     return GETPOSTINT('id') > 0 || GETPOST('view', 'aZ09') === 'weeks'
         || (GETPOST('leftmenu', 'aZ09') === 'kreaeats' && GETPOST('view', 'aZ09') !== 'overview');
+}
+
+/** Preserve legacy document actions while bare historical IDs resolve to their calendar week. */
+function kreaeatsIsSettlement()
+{
+    return GETPOSTINT('id') > 0 && (GETPOST('view', 'aZ09') === 'settlement'
+        || GETPOST('kind', 'aZ09') !== '' || GETPOSTINT('orderrow') > 0
+        || ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST');
 }

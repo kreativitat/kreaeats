@@ -63,7 +63,7 @@ class UiService {
         return $this->codesEnabled ? array(1=>array('state'=>'ready')) : array();
     }
 
-    public function saleProfitability(...$args) { return array('state'=>'available','profit'=>null,'rate'=>null,'known_cost'=>0,'calculated'=>0,'total'=>1,'orders'=>array()); }
+    public function saleProfitability(...$args) { return array('state'=>'available','profit'=>null,'rate'=>null,'known_cost'=>0,'calculated'=>0,'matched'=>0,'partial'=>true,'total'=>1,'orders'=>array()); }
     public $reverseSales = array();
     public function unmatchedUberSales($id) { return array('state'=>'available','rows'=>$this->reverseSales); }
     public function candidateCount(...$args) { return $this->emptyCandidates ? 0 : 1; }
@@ -131,25 +131,25 @@ verifyUi(str_contains($populated, '19,74 %') && str_contains($populated, '23,68 
 verifyUi(str_contains($populated, 'Profit after business costs: Not yet determinable') && str_contains($populated, 'Missing costs are never treated as zero'), 'Unknown business costs do not produce a false net profit');
 verifyUi(str_contains($populated, '12,35 €') && str_contains($populated, 'Review payout'), 'Live renderer shows evidence totals');
 verifyUi(str_contains($populated, '01/09/2026 — 01/09/2026'), 'Overview shows movement dates');
-$_GET = array('id'=>1,'kind'=>'bank');
+$_GET = array('view'=>'settlement','id'=>1,'kind'=>'bank');
 $detail = renderPage('kreaeatsindex.php');
 verifyUi(str_contains($detail, 'name="amount"') && str_contains($detail, 'value="12.35"') && str_contains($detail, 'fixture-csrf-token'), 'Matching amount and CSRF are present');
 verifyUi(!str_contains($detail, '<demo>') && str_contains($detail, '&lt;demo&gt;'), 'Provider and document text escaped');
 verifyUi(str_contains($detail, '<h2>01/09/2026 — 01/09/2026</h2>') && str_contains($detail, '2026-09-30'), 'Detail movement period is distinct from preserved export provenance');
-$_GET = array('id'=>1,'kind'=>'sale');
+$_GET = array('view'=>'settlement','id'=>1,'kind'=>'sale');
 $sales = renderPage('kreaeatsindex.php');
 verifyUi(str_contains($sales, 'name="from" value="2026-09-01"') && str_contains($sales, 'name="to" value="2026-09-01"'), 'Sales candidate defaults use movement dates');
 verifyUi(str_contains(KreaEatsView::movementPeriod(array('date_start'=>'2026-09-01','date_end'=>'2026-09-30','period_source'=>'report')), 'incomplete movement dates'), 'Undated legacy evidence identifies its fallback');
 $service->codesEnabled = true;
 $automatic = renderPage('kreaeatsindex.php');
 verifyUi(str_contains($automatic, 'name="action" value="autosales"') && str_contains($automatic, 'fixture-csrf-token') && str_contains($automatic, 'ready for automatic matching'), 'Automatic action is scoped, protected and explains available matches');
-$service->approximate=true;$service->codesEnabled=false;$_GET=array('id'=>1,'kind'=>'sale','orderrow'=>1);
+$service->approximate=true;$service->codesEnabled=false;$_GET=array('view'=>'settlement','id'=>1,'kind'=>'sale','orderrow'=>1);
 $approximatePage=renderPage('kreaeatsindex.php');
 verifyUi(str_contains($approximatePage,'Suggested sales for this order') && str_contains($approximatePage,'95/100') && str_contains($approximatePage,'10 min'),'Fallback suggestions expose score and timing without a code');
 verifyUi(str_contains($approximatePage,'Suggested &lt;sale&gt;') && str_contains($approximatePage,'value="15.20"') && str_contains($approximatePage,'fixture-csrf-token'),'Suggestion confirmation is escaped, exact and CSRF protected');
 $_GET=array();
 verifyUi(str_contains(renderPage('kreaeatsindex.php'),'name="action" value="autosales"'),'Period fallback stays available without DoliZSynch codes');
-$service->approximate=false;$_GET=array('id'=>1,'kind'=>'sale');
+$service->approximate=false;$_GET=array('view'=>'settlement','id'=>1,'kind'=>'sale');
 $user->canReconcile = false;
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="autosales"'), 'Read-only users cannot run automatic matching');
 $service->codesEnabled = false;
@@ -166,7 +166,7 @@ verifyUi(str_contains($automatic, 'name="action" value="autobank"') && str_conta
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="autobank"'), 'Read-only users cannot run bank matching');
 $user->canReconcile = true;
 
-$_GET = array('id'=>1);
+$_GET = array('view'=>'settlement','id'=>1);
 $closedSearch = renderPage('kreaeatsindex.php');
 verifyUi(str_contains($closedSearch, 'Movements and reconciliation') && !str_contains($closedSearch, 'id="matches"'), 'Default detail has one ledger and no unsolicited document search');
 $service->savedLinks = array(array('rowid'=>1,'kind'=>'sale','source_row'=>1,'fk_target'=>31,'amount'=>1520,'snapshot_json'=>json_encode(array('ref'=>'Linked sale <demo>'))));
@@ -176,12 +176,12 @@ verifyUi(str_contains($linkedPage, 'name="action" value="unlink"') && str_contai
 $user->canReconcile=false;
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="unlink"'), 'Read-only unified table has no unlink control');
 $user->canReconcile=true;$service->savedLinks=array();
-$_GET=array('id'=>1,'kind'=>'bank','rowsort'=>'date','rowdir'=>'desc');$service->emptyCandidates=true;
+$_GET=array('view'=>'settlement','id'=>1,'kind'=>'bank','rowsort'=>'date','rowdir'=>'desc');$service->emptyCandidates=true;
 $emptySearch=renderPage('kreaeatsindex.php');$searchPart=substr($emptySearch,strpos($emptySearch,'id="matches"'));
 verifyUi(str_contains($searchPart,'No bank receipts match these filters') && !str_contains(substr($searchPart,0,strpos($searchPart,'</section>')), '<table'), 'Empty bank search has guidance rather than empty table headers');
 verifyUi(str_contains($searchPart,'allreceipts=1') && str_contains($searchPart,'class="ke-search-form"'), 'Empty bank search offers wider amounts and structured filters');
 verifyUi(str_contains($searchPart,'name="rowsort" value="date"') && str_contains($emptySearch,'aria-sort="descending"'), 'Sorting remains selected across the search form');
-$service->emptyCandidates=false;$_GET=array('id'=>1,'kind'=>'bank','search'=>'REF','from'=>'2026-09-01','to'=>'2026-09-30','allreceipts'=>1,'candidatesort'=>'amount','candidatedir'=>'asc');
+$service->emptyCandidates=false;$_GET=array('view'=>'settlement','id'=>1,'kind'=>'bank','search'=>'REF','from'=>'2026-09-01','to'=>'2026-09-30','allreceipts'=>1,'candidatesort'=>'amount','candidatedir'=>'asc');
 $sortedSearch=renderPage('kreaeatsindex.php');
 verifyUi(str_contains($sortedSearch,'candidatesort=amount&amp;candidatedir=desc') && str_contains($sortedSearch,'search=REF') && str_contains($sortedSearch,'allreceipts=1'), 'Candidate sort links toggle direction and preserve filters');
 
@@ -197,7 +197,7 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'), $langs->transnoentities('
 if (isset($argv[1])) {
     file_put_contents($argv[1], '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KreaEats UI verification</title><style>body{font-family:Arial,sans-serif;margin:24px;background:#fafbfa}'.file_get_contents(dirname(__DIR__).'/css/kreaeats.css').'</style><body><p style="padding:12px;background:#fff1df">DESIGN VERIFICATION · FICTIONAL DATA · Production uses the same PHP views.</p>'.$populated.$detail.$import.'</body></html>');
 }
-$_GET=array('id'=>1);
+$_GET=array('view'=>'settlement','id'=>1);
 $service->restaurants=array(array('rowid'=>7,'label'=>'Example restaurant','store_uuid'=>'demo'));
 $service->savedLinks=array();
 $service->refund=false;
@@ -207,13 +207,13 @@ verifyUi(str_contains($reverse,'Page 1 / 2 · 29 items in total'),'Ledger pagina
 verifyUi(str_contains($reverse,'No Uber association') && str_contains($reverse,'UNMATCHED &lt;sale&gt;'),'Native unmatched sale shares the escaped unified ledger');
 verifyUi(!str_contains($reverse,'Estimated profit: Reconciliation data could not be loaded'),'Unknown profit uses a value label, not a data-load error');
 verifyUi(str_contains($reverse,'ke-profitability') && str_contains($reverse,'Estimated profit'),'Payout detail includes economics and cost coverage');
-$_GET=array('id'=>1,'rowpage'=>999);
+$_GET=array('view'=>'settlement','id'=>1,'rowpage'=>999);
 verifyUi(str_contains(renderPage('kreaeatsindex.php'),'Page 2 / 2 · 29 items in total'),'Out of range ledger page clamps to last page');
 $service->reverseSales=array();
-$_GET=array('id'=>1,'kind'=>'bank','candidatepage'=>999);
+$_GET=array('view'=>'settlement','id'=>1,'kind'=>'bank','candidatepage'=>999);
 $service->emptyCandidates=false;
 verifyUi(str_contains(renderPage('kreaeatsindex.php'),'Page 1 / 1 · 1 items in total'),'Candidate count and clamped page reflect complete result set');
-$_GET=array('id'=>1,'kind'=>'sale','productsort'=>'quantity');
+$_GET=array('view'=>'settlement','id'=>1,'kind'=>'sale','productsort'=>'quantity');
 $visual=renderPage('kreaeatsindex.php');
 verifyUi(str_contains($visual,'Uber · imported movement dates:') && str_contains($visual,'Dolibarr · invoice dates:'),'Different data sources show their actual date intervals');
 verifyUi(substr_count($visual,'<svg')===1 && str_contains($visual,'ke-money-equation') && str_contains($visual,'role="img"'),'Dashboard has explicit payout arithmetic and an accessible trend');
@@ -227,7 +227,7 @@ verifyUi(str_contains($history,'name="end" value="2026-09-30"'),'General dashboa
 verifyUi(str_contains($visual,'Tue · 01/09') && str_contains($visual,'>Tue</text>'),'Weekday appears in trend labels and accessible values');
 verifyUi(str_contains($visual,'Estimated profit') && str_contains($visual,'Profit = Uber payout'),'Profit is prominent and unknown costs remain explicit');
 $economics=KreaEatsProfitability::calculate(array('payouts'=>1,'gross'=>1520,'fees'=>-360,'net'=>1235,'adjustments'=>75),array('marketplace'=>300,'advertising'=>25,'details_complete'=>true));
-$economics['costs']=array('state'=>'available','profit'=>null,'known_cost'=>0,'calculated'=>0,'total'=>1,'missing_products'=>array(array('id'=>7,'ref'=>'P','label'=>'Missing <cost>','qty'=>1)));
+$economics['costs']=array('state'=>'available','profit'=>null,'known_cost'=>0,'calculated'=>0,'total'=>1,'missing_products'=>array(array('view'=>'settlement','id'=>7,'ref'=>'P','label'=>'Missing <cost>','qty'=>1)));
 ob_start(); KreaEatsDashboardView::render($economics,$service->salesAnalytics('2026-09-01','2026-09-30'),array()); $profitHtml=ob_get_clean();
 verifyUi(str_contains($profitHtml,'Missing &lt;cost&gt;') && str_contains($profitHtml,'/product/card.php?id=7'),'Dashboard provides escaped native links to unresolved product costs');
 $economics['costs']['state']='forbidden';

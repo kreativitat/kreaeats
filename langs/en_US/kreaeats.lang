@@ -430,3 +430,13 @@ KreaEatsWeekNavigationHelp=Browse imported periods from newest to oldest. Dates 
 KreaEatsNoWeeks=No weeks available yet
 KreaEatsNoWeeksHelp=Load reports in Uber data to view weekly dashboards.
 KreaEatsGeneralPeriodMenu=General period
+
+KreaEatsCalendarWeekHelp=Monday-to-Sunday weeks. Dated movements from all imported reports are grouped without repeating transfers. Days without reports do not confirm zero sales.
+KreaEatsWeekInProgress=Week in progress · data through
+KreaEatsWeekSources=Reconciliation · reports and transfers in this week
+KreaEatsWeekSourcesHelp=A week can include several source periods. Values below include only this week’s movements; open each source to reconcile its sales, invoices and receipts.
+KreaEatsWeekUndated=Undated movements excluded from weekly totals:
+KreaEatsSourcePeriod=Source period
+KreaEatsWeekNet=Receivable in this week
+KreaEatsOpenCalendarWeek=View full week
+KreaEatsSettlementDashboard=Transfer reconciliation

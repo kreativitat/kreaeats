@@ -429,3 +429,13 @@ KreaEatsWeekNavigationHelp=Navegue pelos períodos importados, do mais recente p
 KreaEatsNoWeeks=Ainda não existem semanas disponíveis
 KreaEatsNoWeeksHelp=Carregue os relatórios em Dados Uber para consultar os painéis semanais.
 KreaEatsGeneralPeriodMenu=Período geral
+
+KreaEatsCalendarWeekHelp=Semanas de segunda-feira a domingo. Os movimentos de todos os relatórios importados são agrupados pela sua data, sem repetir transferências. Dias sem relatório não confirmam ausência de vendas.
+KreaEatsWeekInProgress=Semana em curso · dados até
+KreaEatsWeekSources=Conciliação · relatórios e transferências desta semana
+KreaEatsWeekSourcesHelp=Uma semana pode incluir vários períodos de origem. Os valores abaixo incluem apenas os movimentos desta semana; abra cada origem para conciliar as vendas, faturas e recebimentos correspondentes.
+KreaEatsWeekUndated=Movimentos sem data excluídos dos totais semanais:
+KreaEatsSourcePeriod=Período de origem
+KreaEatsWeekNet=Valor a receber nesta semana
+KreaEatsOpenCalendarWeek=Ver semana completa
+KreaEatsSettlementDashboard=Conciliação da transferência

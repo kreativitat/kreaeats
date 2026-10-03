@@ -7,41 +7,40 @@
  */
 if (PHP_SAPI !== 'cli') { exit; }
 require __DIR__.'/ui.php';
-class NavigationFixture {
-    public $count = 102;
-    public function settlements($store,$offset,$start,$end,$sort,$direction) {
-        verifyUi($store===0 && $start==='' && $end==='' && $sort==='date' && $direction==='desc', 'Navigation uses company-scoped chronological service');
-        $rows=array();
-        for($i=$offset;$i<min($offset+51,$this->count);$i++) { $rows[]=array('rowid'=>$this->count-$i,'date_start'=>'2026-09-21','date_end'=>'2026-09-27'); }
-        return $rows;
+require_once __DIR__.'/../class/kreaeatsweek.class.php';
+class CalendarFixture extends UiService {
+    public function settlements($store,$offset,$start='', $end='', $sort='date',$direction='desc') {
+        $rows=array(array('rowid'=>173,'date_start'=>'2026-09-29','date_end'=>'2026-10-03'),array('rowid'=>4,'date_start'=>'2026-09-28','date_end'=>'2026-09-28'),array('rowid'=>3,'date_start'=>'2026-09-21','date_end'=>'2026-09-27'));
+        return array_slice($rows,$offset,51);
     }
+    public function settlement($id) {
+        if(!in_array($id,array(173,4,3),true))throw new RuntimeException('KreaEatsNotFound');
+        $rows=array();$dates=$id===4 ? array('2026-09-28') : ($id===173 ? array('2026-09-29','2026-10-03') : array('2026-09-21'));
+        foreach($dates as $i=>$date)$rows[]=array('source_row'=>$i+1,'order_date'=>$date,'gross'=>1000,'fees'=>-200,'adjustments'=>0,'net'=>800,'components'=>array());
+        return array('rowid'=>$id,'fk_store'=>7,'evidence_json'=>json_encode($rows));
+    }
+    public function summary($s) { return array('state'=>'pending'); }
 }
-$fixture=new NavigationFixture();
-$latest=KreaEatsNavigation::periods($fixture);
-verifyUi($latest['current']['rowid']===102 && $latest['older']['rowid']===101 && $latest['newer']===null, 'Latest opens first and forward is disabled');
-foreach(array(53,52,3,2) as $id) {
-    $n=KreaEatsNavigation::periods($fixture,$id);
-    verifyUi($n['current']['rowid']===$id && $n['older']['rowid']===$id-1 && $n['newer']['rowid']===$id+1, 'Lookahead boundaries retain both neighbours');
-}
-$n=KreaEatsNavigation::periods($fixture,1);
-verifyUi($n['older']===null && $n['newer']['rowid']===2, 'Oldest has no previous link');
-$n=KreaEatsNavigation::periods($fixture,999);
-verifyUi($n['current']===null && $n['older']===null && $n['newer']===null, 'Unavailable or archived ID has no misleading neighbours');
-$fixture->count=0;
-verifyUi(KreaEatsNavigation::periods($fixture)['current']===null, 'Empty company does not select another company');
-$service->populated=false;$_GET=array('view'=>'weeks');
+$service=new CalendarFixture();
+$n=KreaEatsNavigation::weeks($service);
+verifyUi($n['current']==='2026-09-28' && $n['older']==='2026-09-21' && $n['newer']===null, 'Latest combines fragment dates into one calendar week');
+$n=KreaEatsNavigation::weeks($service,'2026-09-23');
+verifyUi($n['current']==='2026-09-21' && $n['newer']==='2026-09-28' && $n['older']===null, 'Previous/next advances exactly seven days');
+verifyUi(KreaEatsNavigation::monday('2027-01-01')==='2026-12-28', 'Calendar weeks span year boundaries');
+$projection=(new KreaEatsWeek($service))->week('2026-09-28','2026-10-04');
+verifyUi(count($projection['payouts'])===2 && $projection['economics']['net']===2400, 'Both report fragments contribute once; other weeks excluded');
+verifyUi(array_sum(array_column($projection['payouts'],'week_net'))===2400,'Source contributions equal weekly payout');
+$_SERVER['REQUEST_METHOD']='GET';$_GET=array('leftmenu'=>'kreaeats','view'=>'weeks');
 $html=renderPage('kreaeatsindex.php');
-verifyUi(str_contains($html,'No weeks available yet') && !str_contains($html,'ke-business-kpis'), 'Weekly empty route does not fall back to general dashboard');
-$service->populated=true;
+verifyUi(str_contains($html,'28/09/2026 — 04/10/2026') && str_contains($html,'ke-business-kpis'),'Weekly landing renders full calendar range and data');
+verifyUi(str_contains($html,'view=settlement') && str_contains($html,'id=4') && str_contains($html,'id=173'), 'Financial reconciliation retains separate source IDs');
+$_GET=array('leftmenu'=>'kreaeats','id'=>4);
 $html=renderPage('kreaeatsindex.php');
-verifyUi(str_contains($html,'ke-week-nav') && str_contains($html,'Weekly dashboard'), 'Weekly landing resolves latest detail');
-verifyUi(str_contains(kreaeatsUrl(array('id'=>1)),'leftmenu=kreaeats') && str_contains(kreaeatsUrl(),'view=overview'), 'Links retain parent menu context and explicit general view');
-echo "11 navigation and route checks passed.\n";
-
-$_GET=array('leftmenu'=>'kreaeats');
-verifyUi(kreaeatsIsWeekly(), 'Parent leftmenu alone opens weeks');
-$_GET=array('leftmenu'=>'kreaeats','view'=>'overview');
-verifyUi(!kreaeatsIsWeekly(), 'General submenu overrides weekly landing');
-$_GET=array();
-verifyUi(!kreaeatsIsWeekly(), 'Legacy bare URL remains general');
-echo "3 parent-menu routing checks passed.\n";
+verifyUi(str_contains($html,'28/09/2026 — 04/10/2026') && str_contains($html,'24,00'),'Legacy one-day ID resolves to combined week');
+$_GET=array('id'=>4,'kind'=>'sale');verifyUi(kreaeatsIsSettlement(),'Legacy document actions remain settlement scoped');
+$_GET=array('id'=>4,'view'=>'settlement');verifyUi(kreaeatsIsSettlement(),'Explicit source drilldown remains supported');
+$_GET=array('leftmenu'=>'kreaeats');verifyUi(kreaeatsIsWeekly(),'Parent menu opens calendar weeks');
+$_GET=array('leftmenu'=>'kreaeats','view'=>'overview');verifyUi(!kreaeatsIsWeekly(),'General submenu remains general');
+$service=new UiService();$_GET=array('view'=>'weeks');$html=renderPage('kreaeatsindex.php');
+verifyUi(str_contains($html,'No weeks available yet'),'Empty company never shows another company data');
+echo "13 calendar-week, aggregation and legacy-route checks passed.\n";

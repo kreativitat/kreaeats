@@ -6,45 +6,51 @@
  * or (at your option) any later version.
  */
 
-/** Navigation over available current-entity settlement periods, newest first. */
+/** Calendar-week navigation independent of source export and payout boundaries. */
 class KreaEatsNavigation
 {
-    public static function periods($service, $id = 0)
+    public static function monday($date)
     {
-        $newer = null;
-        $latest = null;
+        KreaEatsReport::date($date);
+        return date('Y-m-d', strtotime($date.' -'.((int) date('N', strtotime($date)) - 1).' days'));
+    }
+
+    /** Calendar bounds from active current-company evidence, independent of export boundaries. */
+    public static function weeks($service, $date = '')
+    {
+        $first = null; $latest = null;
         for ($offset = 0; ; $offset += 50) {
             $page = $service->settlements(0, $offset, '', '', 'date', 'desc');
-            if ($latest === null && $page) { $latest = $page[0]; }
-            foreach (array_slice($page, 0, 50) as $index => $row) {
-                if (!$id || (int) $row['rowid'] === (int) $id) {
-                    return array('current'=>$row, 'newer'=>$newer, 'older'=>$page[$index + 1] ?? null, 'latest'=>$latest);
-                }
-                $newer = $row;
+            foreach (array_slice($page, 0, 50) as $row) {
+                $start = self::monday($row['date_start']);
+                $end = self::monday(min(date('Y-m-d'), $row['date_end']));
+                if ($start > $end) { continue; }
+                $first = $first === null ? $start : min($first, $start);
+                $latest = $latest === null ? $end : max($latest, $end);
             }
             if (count($page) < 51) { break; }
         }
-        // Archived links remain readable but never acquire unrelated neighbours.
-        return array('current'=>null, 'newer'=>null, 'older'=>null, 'latest'=>$latest);
+        if ($date !== '') { $date = self::monday($date); }
+        if ($date > self::monday(date('Y-m-d'))) { throw new RuntimeException('KreaEatsInvalidPeriod'); }
+        $current = $date ?: $latest;
+        return array('current'=>$current, 'latest'=>$latest,
+            'older'=>$current && $first && $current > $first ? date('Y-m-d',strtotime($current.' -7 days')) : null,
+            'newer'=>$current && $latest && $current < $latest ? date('Y-m-d',strtotime($current.' +7 days')) : null);
     }
 
-    public static function render($service, $id)
+    public static function renderWeek(array $navigation)
     {
-        $navigation = self::periods($service, $id);
         print '<nav class="ke-week-nav" aria-label="'.kreaeatsText('KreaEatsWeekNavigation').'">';
         foreach (array('older'=>'KreaEatsPreviousWeek','newer'=>'KreaEatsNextWeek') as $direction=>$label) {
-            $row = $navigation[$direction];
-            $arrow = $direction === 'older' ? '← ' : ' →';
-            $text = ($direction === 'older' ? $arrow : '').kreaeatsText($label).($direction === 'newer' ? $arrow : '');
-            if ($row) {
-                print '<a class="ke-button" rel="'.($direction === 'older' ? 'prev' : 'next').'" href="'.kreaeatsUrl(array('id'=>$row['rowid'])).'">'.$text.'<small>'.kreaeatsEscape(date('d/m/Y',strtotime($row['date_start'])).' — '.date('d/m/Y',strtotime($row['date_end']))).'</small></a>';
-            } else {
-                print '<span class="ke-button ke-week-disabled" aria-disabled="true">'.$text.'</span>';
-            }
+            $date = $navigation[$direction];
+            $text = ($direction === 'older' ? '← ' : '').kreaeatsText($label).($direction === 'newer' ? ' →' : '');
+            if ($date) {
+                print '<a class="ke-button" rel="'.($direction === 'older' ? 'prev' : 'next').'" href="'.kreaeatsUrl(array('view'=>'weeks','week'=>$date)).'">'.$text.'<small>'.kreaeatsEscape(date('d/m/Y',strtotime($date)).' — '.date('d/m/Y',strtotime($date.' +6 days'))).'</small></a>';
+            } else { print '<span class="ke-button ke-week-disabled" aria-disabled="true">'.$text.'</span>'; }
         }
-        if ($navigation['latest'] && (int) $navigation['latest']['rowid'] !== (int) $id) {
+        if ($navigation['latest'] && $navigation['latest'] !== $navigation['current']) {
             print '<a class="ke-week-latest" href="'.kreaeatsUrl(array('view'=>'weeks')).'">'.kreaeatsText('KreaEatsLatestWeek').'</a>';
         }
-        print '</nav><p class="ke-muted">'.kreaeatsText('KreaEatsWeekNavigationHelp').'</p>';
+        print '</nav><p class="ke-muted">'.kreaeatsText('KreaEatsCalendarWeekHelp').'</p>';
     }
 }
