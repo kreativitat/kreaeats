@@ -48,3 +48,12 @@
 .ke-profit-focus{display:grid;grid-template-columns:1fr auto;gap:12px 24px;border:1px solid #dbd1b9;border-left:4px solid #b49657;background:#fcfaf5;padding:20px 24px;border-radius:10px;margin:18px 0}.ke-profit-focus h2{margin:0 0 8px;font-size:18px}.ke-profit-focus p{font-size:12px;line-height:1.65;margin:4px 0;color:#627585}.ke-profit-result{display:flex;flex-direction:column;gap:6px;align-items:flex-end;justify-content:center}.ke-profit-result strong{font-size:26px;color:#294b5f}.ke-profit-result span{font-size:12px}.ke-profit-detail{grid-column:1/-1}.ke-cost-links{columns:2;padding-left:20px;line-height:1.8;font-size:12px}.ke-cost-links li{break-inside:avoid;margin:5px 0}@media(max-width:700px){.ke-profit-focus{grid-template-columns:1fr;padding:16px}.ke-profit-result{align-items:flex-start}.ke-cost-links{columns:1}}
 
 .ke-app details.ke-profit-focus{display:block;padding:14px 20px}.ke-profit-focus>summary{font-size:13px}.ke-profit-focus[open] .ke-profit-detail{margin-top:12px}
+
+/* Shared weekly analysis, scoped to the native UberEats workspace. */
+.ke-analysis { margin:24px 0; }
+.ke-analysis-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.ke-analysis-grid article { border:1px solid #dde6eb; border-radius:10px; padding:16px; background:#f8fafb; }
+.ke-analysis-grid h3 { margin:0 0 10px; }
+.ke-analysis-grid p { white-space:pre-line; line-height:1.65; overflow-wrap:anywhere; }
+.ke-analysis-result[hidden] { display:none; }
+@media(max-width:700px) { .ke-analysis-grid { grid-template-columns:minmax(0,1fr); } }

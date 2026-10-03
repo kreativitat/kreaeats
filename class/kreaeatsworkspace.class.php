@@ -8,6 +8,7 @@
 
 require_once __DIR__.'/kreaeatsledger.class.php';
 require_once __DIR__.'/kreaeatsdashboardview.class.php';
+require_once __DIR__.'/kreaeatsanalysis.class.php';
 
 /** Business workspace backed only by current-entity persisted evidence. */
 class KreaEatsWorkspace
@@ -45,6 +46,7 @@ class KreaEatsWorkspace
         $metric = GETPOST('productsort','aZ09') === 'quantity' ? 'quantity' : 'amount';
         $params['productsort']=$metric;
         KreaEatsDashboardView::render($totals['profitability'], $this->service->salesAnalytics($start,$end,$metric), $params);
+        KreaEatsAnalysis::render($start, $end);
         print '<p class="ke-muted">'.kreaeatsText('KreaEatsPeriodHelp').'</p>';
         print '<details class="ke-tools" id="automation"><summary>'.kreaeatsText('KreaEatsReconciliationTools').'</summary>';
         if ($this->user->hasRight('kreaeats', 'reconcile')) { $this->automaticSalesForm(0, $start, $end); $this->automaticBankForm(0, $start, $end); }
@@ -181,6 +183,7 @@ class KreaEatsWorkspace
         $economics = KreaEatsProfitability::calculate($s + array('payouts'=>1), KreaEatsProfitability::components($rows)) + array('costs'=>$costs,'report_period'=>$period);
         $metric = GETPOST('productsort','aZ09') === 'quantity' ? 'quantity' : 'amount';
         KreaEatsDashboardView::render($economics, $this->service->salesAnalytics($period['date_start'],$period['date_end'],$metric), array_replace($this->detailParams($id),array('productsort'=>$metric)));
+        KreaEatsAnalysis::render($period['date_start'], $period['date_end']);
         if ($s['payout_ref'] === '') { print '<p class="ke-notice">'.kreaeatsText('KreaEatsPendingHelp').'</p>'; }
         print '<div class="ke-section-title"><h2>'.kreaeatsText('KreaEatsReconcilePayments').'</h2><p>'.kreaeatsText('KreaEatsThreeChecks').'</p></div>';
         $kind = GETPOST('kind', 'aZ09');

@@ -83,6 +83,7 @@ class KreaEatsConnector {
     public function reports($uuid) { self::$calls++; if (self::$offline) {throw new RuntimeException('KreaEatsConnectorUnavailable');} return array(); }
     public function get($path) { return array('reporting_enabled'=>false); }
 }
+function isModEnabled($module) { return false; }
 function GETPOSTINT($key) { return (int) ($_GET[$key] ?? 0); }
 function GETPOST($key, $type) { return $_GET[$key] ?? ''; }
 function price($v,...$args) { return number_format($v,2,',',' '); }
