@@ -267,11 +267,39 @@ class KreaEatsWorkspace
             if ($row['gross'] > 0 && $canEdit) {
                 print '<a href="'.kreaeatsUrl(array('id'=>$s['rowid'],'kind'=>'sale','orderrow'=>$row['source_row'])).'#matches">'.kreaeatsText(($used[$row['source_row']] ?? 0) === $row['gross'] ? 'KreaEatsComplete' : 'KreaEatsMatchOrder').'</a>';
             } elseif ($row['gross'] < 0) { print '<span class="ke-warning">'.kreaeatsText('KreaEatsRefundReview').'</span>'; }
+            $this->refundDetails($row);
             print '<details><summary>'.kreaeatsText('KreaEatsOrderDetails').'</summary><p>'.kreaeatsText('KreaEatsAdjustments').' '.kreaeatsMoney($row['adjustments']).'</p><pre>'.kreaeatsEscape(json_encode($row['raw'], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)).'</pre></details></td></tr>';
         }
         print '</tbody></table></div>';
         $this->pagination($params, $page, $next, 'rowpage');
         print '</section>';
+    }
+
+    /** Show provider evidence without treating a refund status as its justification. */
+    private function refundDetails(array $row)
+    {
+        $raw = array();
+        foreach ($row['raw'] as $key => $value) { $raw[trim($key)] = $value; }
+        $status = trim($raw['Order Status'] ?? '');
+        $chargeback = $row['components']['Chargeback Amount (incl. VAT)'] ?? 0;
+        if ($row['gross'] >= 0 && !$chargeback && strcasecmp($status, 'Refund') !== 0) { return; }
+        print '<div class="ke-sub"><strong>'.kreaeatsText('KreaEatsRefundEvidence').'</strong>';
+        if ($status !== '') {
+            print '<p>'.kreaeatsText('KreaEatsUberOrderStatus').': '.kreaeatsEscape($status).'</p>';
+        }
+        if ($chargeback) {
+            print '<p>'.kreaeatsText('KreaEatsRefundAdjustment').': '.kreaeatsMoney($chargeback).'</p>';
+        }
+        $description = trim($raw['Other payments description'] ?? '');
+        if ($description !== '') {
+            print '<p>'.kreaeatsText('KreaEatsUberDescription').': '.kreaeatsEscape($description).'</p>';
+        }
+        // The verified payment-report schema has no refund-reason field.
+        print '<p>'.kreaeatsText('KreaEatsRefundReasonMissing').'</p>';
+        print '<details><summary>'.kreaeatsText('KreaEatsRefundReasonWhere').'</summary>';
+        print '<p>'.kreaeatsText('KreaEatsRefundReasonGuide').'</p>';
+        print '<a href="https://merchants.ubereats.com/manager/" target="_blank" rel="noopener noreferrer">'.kreaeatsText('KreaEatsOpenUberManager').'</a>';
+        print '</details></div>';
     }
 
     private function breakdown(array $rows)

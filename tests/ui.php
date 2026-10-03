@@ -39,7 +39,8 @@ class UiService {
     public function settlements($store, $offset, $start='', $end='') { return $this->populated ? array($this->settlement(1)+array('label'=>'Demo restaurant','date_start'=>'2026-09-01','date_end'=>'2026-09-01','period_source'=>'movements')) : array(); }
     public function dashboard($start,$end) { return array('payouts'=>$this->populated ? 1 : 0,'gross'=>1520,'fees'=>-360,'net'=>1235,'bank'=>0); }
     public function batches($store=0) { return $this->savedBatches; }
-    public function settlement($id) { $r=paymentFixture();$g=KreaEatsPayment::normalize(array_keys($r),array($r),KreaEatsPayment::mapping($r['Store UUID']))[0];return $g+array('rowid'=>1,'fk_store'=>7,'review_note'=>'','evidence_json'=>json_encode($g['rows'])); }
+    public $refund = false;
+    public function settlement($id) { $r=paymentFixture(); if ($this->refund) { $r['Chargeback Amount (incl. VAT)']='-8.97'; $r['Total Order (incl VAT)']='-8.97'; $r['Order Status']='Refund'; $r['Other payments description']='Provider <description>'; }$g=KreaEatsPayment::normalize(array_keys($r),array($r),KreaEatsPayment::mapping($r['Store UUID']))[0];return $g+array('rowid'=>1,'fk_store'=>7,'review_note'=>'','evidence_json'=>json_encode($g['rows'])); }
     public function summary($s) { return array('state'=>'review','allocated'=>array('sale'=>0,'fee'=>0,'bank'=>0)); }
     public function provenance($id) { return array('date_start'=>'2026-09-01','date_end'=>'2026-09-30','superseded_by'=>0,'datec'=>'2026-09-08 09:00:00'); }
     public function links($id) { return array(); }
@@ -139,6 +140,13 @@ $service->approximate=false;$_GET=array('id'=>1,'kind'=>'sale');
 $user->canReconcile = false;
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="autosales"'), 'Read-only users cannot run automatic matching');
 $service->codesEnabled = false;
+$service->refund = true;
+$refundPage = renderPage('kreaeatsindex.php');
+verifyUi(str_contains($refundPage, 'Status reported by Uber: Refund') && str_contains($refundPage, '-8,97 €'), 'Refund displays actual provider status and signed amount');
+verifyUi(str_contains($refundPage, 'Uber did not supply the specific refund reason') && str_contains($refundPage, 'Inaccurate orders'), 'Missing reason is explicit and guides the user to Uber');
+verifyUi(str_contains($refundPage, 'Provider &lt;description&gt;') && !str_contains($refundPage, 'Provider <description>'), 'Provider refund description is escaped');
+$service->refund = false;
+verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'Uber refund details'), 'Ordinary sales have no refund warning');
 
 verifyUi(!str_contains(renderPage('kreaeatsindex.php'), 'name="action" value="allocate"'), 'Read-only user cannot allocate');
 verifyUi(str_contains($automatic, 'name="action" value="autobank"') && str_contains($automatic, 'No bank receipt with this full payout reference'), 'Bank action explains missing evidence');
@@ -156,4 +164,4 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'), $langs->transnoentities('
 if (isset($argv[1])) {
     file_put_contents($argv[1], '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KreaEats UI verification</title><style>body{font-family:Arial,sans-serif;margin:24px;background:#fafbfa}'.file_get_contents(dirname(__DIR__).'/css/kreaeats.css').'</style><body><p style="padding:12px;background:#fff1df">DESIGN VERIFICATION · FICTIONAL DATA · Production uses the same PHP views.</p>'.$populated.$detail.$import.'</body></html>');
 }
-echo "23 UI checks passed using rendered page controllers.\n";
+echo "27 UI checks passed using rendered page controllers.\n";

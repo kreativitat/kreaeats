@@ -262,3 +262,12 @@ KreaEatsApproxDifference=Diferença de montante
 KreaEatsApproxConfirmed=O utilizador confirmou a venda sugerida após verificar a data, a hora e o montante.
 KreaEatsApproxAmountReview=Montante diferente: verifique abaixo antes de uma associação parcial.
 KreaEatsApproxReady=Montante exato e horas de aceitação/POS próximas; correspondência claramente superior às alternativas, pronta para associação automática.
+
+KreaEatsRefundEvidence=Detalhes do reembolso Uber
+KreaEatsUberOrderStatus=Estado comunicado pela Uber
+KreaEatsRefundAdjustment=Acerto por erro no pedido (com IVA)
+KreaEatsUberDescription=Descrição fornecida pela Uber
+KreaEatsRefundReasonMissing=A Uber não forneceu o motivo específico do reembolso neste relatório de pagamentos. O estado e o valor do reembolso não explicam o que aconteceu.
+KreaEatsRefundReasonWhere=Onde consultar o motivo?
+KreaEatsRefundReasonGuide=No Uber Eats Manager, selecione este restaurante e procure o pedido pela referência e data em Pedidos. Consulte os detalhes do problema ou descarregue o relatório de pedidos incorretos (Inaccurate orders) em Relatórios. A justificação detalhada ainda não é importada para o KreaEats.
+KreaEatsOpenUberManager=Abrir Uber Eats Manager
