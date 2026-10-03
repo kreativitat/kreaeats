@@ -226,6 +226,11 @@ try {
     $week=$service->settlements(0,0,'2026-12-07','2026-12-13');
     check(count($week)===1 && $week[0]['payout_ref']==='PAYOUT-1','Week filter excludes other groups from the same export');
     check($service->dashboard('2026-12-07','2026-12-13')['net']===2470 && $service->dashboard('2026-12-07','2026-12-13')['payouts']===1,'Filtered KPI totals agree with the group list');
+    $economics=$service->dashboard('2026-12-07','2026-12-13')['profitability'];
+    check($economics['commission_rate']===1974 && $economics['fee_rate']===2368 && $economics['retained_rate']===8125,'Dashboard economics use filtered active report totals');
+    check($economics['net']===2470 && $economics['profit']===null,'Report result is not silently promoted to business profit');
+    check(!$other->dashboard('2026-12-07','2026-12-13')['profitability']['has_data'],'Financial ratios cannot leak across entities');
+
     check(count($service->settlements(0,0,'2026-12-13','2026-12-14'))===2,'Overlap filter is inclusive at both boundaries');
     check($service->provenance($week[0]['rowid'])['date_end']==='2026-12-30','Export provenance is not rewritten');
     check(count($other->settlements(0,0,'2026-12-01','2026-12-30'))===0 && $other->dashboard('2026-12-01','2026-12-30')['net']===0,'Movement periods and totals remain entity scoped');

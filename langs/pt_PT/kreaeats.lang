@@ -290,3 +290,23 @@ KreaEatsCloseSearch=Fechar pesquisa
 KreaEatsNoReceiptsTitle=Nenhum recebimento corresponde a estes filtros
 KreaEatsNoDocumentsTitle=Não foram encontrados documentos elegíveis
 KreaEatsNoReceiptsHelp=Verifique se os movimentos bancários foram importados para a conta configurada. Pode pesquisar pela referência da transferência, alterar as datas ou incluir outros montantes para um recebimento parcial ou agregado. Não foi criada qualquer associação.
+
+KreaEatsProfitability=Rentabilidade das vendas Uber
+KreaEatsProfitabilityBasis=Percentagens efetivas sobre as vendas após descontos e reembolsos, com IVA. Calculadas para os períodos de pagamento selecionados; não representam a taxa contratual.
+KreaEatsCommissionRate=Comissão Uber / vendas
+KreaEatsCommissionRateHelp=Comissão da plataforma após descontos na comissão, com IVA.
+KreaEatsFeeRate=Comissões e taxas / vendas
+KreaEatsFeeRateHelp=Inclui comissão da plataforma, taxas de utilização de promoções e respetivo IVA.
+KreaEatsRetainedRate=Percentagem que fica após a Uber
+KreaEatsRetainedRateHelp=Valor a receber dividido pelas vendas. Inclui publicidade, créditos e outros acertos.
+KreaEatsAfterUber=Resultado após encargos Uber
+KreaEatsAfterUberHelp=Antes dos custos dos produtos, da exploração e do apuramento do IVA; não é lucro líquido nem recebimento bancário confirmado.
+KreaEatsBusinessProfit=Lucro após custos do negócio
+KreaEatsProfitUnavailable=Por apurar
+KreaEatsProfitUnavailableHelp=O lucro exige os custos dos produtos, das embalagens e da exploração, além do tratamento aplicável do IVA. Estes custos não constam do relatório Uber. Custos em falta nunca são considerados iguais a zero.
+KreaEatsProfitDifference=O relatório não fecha; reveja esta diferença antes de utilizar o resultado
+KreaEatsProfitNoDenominator=As percentagens não são calculadas quando as vendas são nulas ou negativas.
+KreaEatsProfitCalculation=Como são calculados estes valores
+KreaEatsNetAdvertising=Publicidade após créditos publicitários
+KreaEatsOtherAdjustments=Outros acertos e comparticipações de marketing
+KreaEatsProfitFormula=Vendas − comissões e taxas − publicidade líquida + outros acertos = resultado após a Uber. As taxas usam os totais dos períodos selecionados, não a média das percentagens individuais. A publicidade é contabilizada uma única vez; o valor a receber já inclui estes encargos.

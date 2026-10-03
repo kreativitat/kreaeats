@@ -39,6 +39,7 @@ class KreaEatsWorkspace
             print '<article><span>'.kreaeatsText($card[0]).'</span><strong>'.kreaeatsMoney($card[1]).'</strong><small>'.kreaeatsText($card[2]).'</small></article>';
         }
         print '</section><p class="ke-muted">'.kreaeatsText('KreaEatsPeriodHelp').'</p>';
+        $this->profitability($totals['profitability']);
         print KreaEatsView::statusHelp();
         if ($this->user->hasRight('kreaeats', 'reconcile')) { $this->automaticSalesForm(0, $start, $end); $this->automaticBankForm(0, $start, $end); }
         $rows = $this->service->settlements(0, $page * 50, $start, $end, $sort[0], $sort[1]);
@@ -69,6 +70,29 @@ class KreaEatsWorkspace
             print '</tbody></table></div></section>';
         }
         $this->pagination($params, $page, $next);
+    }
+
+    private function profitability(array $economics)
+    {
+        global $langs;
+        print '<section class="ke-panel ke-profitability"><div class="ke-heading"><div><h2>'.kreaeatsText('KreaEatsProfitability').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsProfitabilityBasis').'</p></div></div>';
+        print '<div class="ke-profit-cards">';
+        foreach (array('commission_rate'=>'CommissionRate','fee_rate'=>'FeeRate','retained_rate'=>'RetainedRate') as $field=>$label) {
+            $value = $economics[$field];
+            print '<article><span>'.kreaeatsText('KreaEats'.$label).'</span><strong>'.($value === null ? '—' : kreaeatsEscape(price($value / 100, 0, $langs, 1, 2, 2)).' %').'</strong><small>'.kreaeatsText('KreaEats'.$label.'Help').'</small></article>';
+        }
+        print '<article class="ke-profit-result"><span>'.kreaeatsText('KreaEatsAfterUber').'</span><strong>'.($economics['has_data'] ? kreaeatsMoney($economics['net']) : '—').'</strong><small>'.kreaeatsText('KreaEatsAfterUberHelp').'</small></article></div>';
+        print '<div class="ke-profit-pending"><strong>'.kreaeatsText('KreaEatsBusinessProfit').': '.kreaeatsText('KreaEatsProfitUnavailable').'</strong><p>'.kreaeatsText('KreaEatsProfitUnavailableHelp').'</p></div>';
+        if ($economics['difference']) { print '<p class="ke-alert">'.kreaeatsText('KreaEatsProfitDifference').': '.kreaeatsMoney($economics['difference']).'</p>'; }
+        if ($economics['has_data'] && $economics['sales'] <= 0) { print '<p class="ke-muted">'.kreaeatsText('KreaEatsProfitNoDenominator').'</p>'; }
+        if ($economics['has_data']) {
+            print '<details><summary>'.kreaeatsText('KreaEatsProfitCalculation').'</summary><dl class="ke-profit-breakdown">';
+            foreach (array('sales'=>'Sales','fees'=>'Fees','advertising'=>'NetAdvertising','other_adjustments'=>'OtherAdjustments','net'=>'AfterUber') as $field=>$label) {
+                print '<dt>'.kreaeatsText('KreaEats'.$label).'</dt><dd>'.($economics[$field] === null ? kreaeatsText('KreaEatsUnavailable') : kreaeatsMoney(in_array($field, array('fees','advertising'), true) ? -$economics[$field] : $economics[$field])).'</dd>';
+            }
+            print '</dl><p class="ke-muted">'.kreaeatsText('KreaEatsProfitFormula').'</p></details>';
+        }
+        print '</section>';
     }
 
     private function automaticSalesForm($id, $start, $end, array $plan = array())

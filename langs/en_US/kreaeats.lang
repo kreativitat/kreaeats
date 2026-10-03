@@ -291,3 +291,23 @@ KreaEatsCloseSearch=Close search
 KreaEatsNoReceiptsTitle=No bank receipts match these filters
 KreaEatsNoDocumentsTitle=No eligible documents found
 KreaEatsNoReceiptsHelp=Check that the bank transactions have been imported into the configured account. You can search by the transfer reference, change the dates, or include other amounts for a partial or combined receipt. No association has been made.
+
+KreaEatsProfitability=Uber sales profitability
+KreaEatsProfitabilityBasis=Effective percentages of sales after discounts and refunds, including VAT. Based on the selected payout periods; not the contractual commission rate.
+KreaEatsCommissionRate=Marketplace commission / sales
+KreaEatsCommissionRateHelp=Marketplace commission after fee discounts, including VAT.
+KreaEatsFeeRate=Total fees / sales
+KreaEatsFeeRateHelp=Includes marketplace commission, offer redemption fees and their VAT.
+KreaEatsRetainedRate=Percentage remaining after Uber
+KreaEatsRetainedRateHelp=Payout divided by sales. Includes advertising, credits and other adjustments.
+KreaEatsAfterUber=Result after Uber charges
+KreaEatsAfterUberHelp=Before product and operating costs and VAT settlement; not net business profit or confirmed bank receipts.
+KreaEatsBusinessProfit=Profit after business costs
+KreaEatsProfitUnavailable=Not yet determinable
+KreaEatsProfitUnavailableHelp=A reliable profit requires product, packaging and operating costs and the applicable VAT treatment. These costs are not included in the Uber report. Missing costs are never treated as zero.
+KreaEatsProfitDifference=The report does not balance; review this difference before using the result
+KreaEatsProfitNoDenominator=Percentages are unavailable when sales are zero or negative.
+KreaEatsProfitCalculation=How these figures are calculated
+KreaEatsNetAdvertising=Advertising after ad credits
+KreaEatsOtherAdjustments=Other adjustments and marketing contributions
+KreaEatsProfitFormula=Sales − fees − net advertising + other adjustments = result after Uber. Rates use totals across the selected periods, not an average of individual percentages. Advertising is included only once; the payout already contains these charges.

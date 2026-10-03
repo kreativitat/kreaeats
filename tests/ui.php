@@ -11,6 +11,7 @@ require dirname(__DIR__).'/class/kreaeatsreport.class.php';
 require dirname(__DIR__).'/class/kreaeatsview.class.php';
 require dirname(__DIR__).'/class/kreaeatsworkspace.class.php';
 require __DIR__.'/payment-fixture.php';
+require dirname(__DIR__).'/class/kreaeatsprofitability.class.php';
 class UiTranslations {
     public function transnoentities($key) {
         static $labels;
@@ -37,7 +38,7 @@ class UiService {
     public $populated = false;
     public $savedBatches = array();
     public function settlements($store, $offset, $start='', $end='') { return $this->populated ? array($this->settlement(1)+array('label'=>'Demo restaurant','date_start'=>'2026-09-01','date_end'=>'2026-09-01','period_source'=>'movements')) : array(); }
-    public function dashboard($start,$end) { return array('payouts'=>$this->populated ? 1 : 0,'gross'=>1520,'fees'=>-360,'net'=>1235,'bank'=>0); }
+    public function dashboard($start,$end) { $totals=array('payouts'=>$this->populated ? 1 : 0,'gross'=>1520,'fees'=>-360,'net'=>1235,'adjustments'=>75,'bank'=>0); return $totals+array('profitability'=>KreaEatsProfitability::calculate($totals,array('marketplace'=>300,'advertising'=>25,'details_complete'=>true))); }
     public function batches($store=0) { return $this->savedBatches; }
     public $refund = false;
     public function settlement($id) { $r=paymentFixture(); if ($this->refund) { $r['Chargeback Amount (incl. VAT)']='-8.97'; $r['Total Order (incl VAT)']='-8.97'; $r['Order Status']='Refund'; $r['Other payments description']='Provider <description>'; }$g=KreaEatsPayment::normalize(array_keys($r),array($r),KreaEatsPayment::mapping($r['Store UUID']))[0];return $g+array('rowid'=>1,'fk_store'=>7,'review_note'=>'','evidence_json'=>json_encode($g['rows'])); }
@@ -118,6 +119,8 @@ $multiple = renderPage('import.php');
 verifyUi(str_contains($multiple, 'Second local restaurant') && KreaEatsConnector::$calls === 1, 'Multiple restaurants require explicit local choice');
 $service->populated = true;
 $populated = renderPage('kreaeatsindex.php');
+verifyUi(str_contains($populated, '19,74 %') && str_contains($populated, '23,68 %') && str_contains($populated, '81,25 %'), 'Profitability shows weighted commission, fee and retained rates');
+verifyUi(str_contains($populated, 'Profit after business costs: Not yet determinable') && str_contains($populated, 'Missing costs are never treated as zero'), 'Unknown business costs do not produce a false net profit');
 verifyUi(str_contains($populated, '12,35 €') && str_contains($populated, 'Review payout'), 'Live renderer shows evidence totals');
 verifyUi(str_contains($populated, '01/09/2026 — 01/09/2026'), 'Overview shows movement dates');
 $_GET = array('id'=>1,'kind'=>'bank');
@@ -186,4 +189,4 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'), $langs->transnoentities('
 if (isset($argv[1])) {
     file_put_contents($argv[1], '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KreaEats UI verification</title><style>body{font-family:Arial,sans-serif;margin:24px;background:#fafbfa}'.file_get_contents(dirname(__DIR__).'/css/kreaeats.css').'</style><body><p style="padding:12px;background:#fff1df">DESIGN VERIFICATION · FICTIONAL DATA · Production uses the same PHP views.</p>'.$populated.$detail.$import.'</body></html>');
 }
-echo "35 UI checks passed using rendered page controllers.\n";
+echo "37 UI checks passed using rendered page controllers.\n";

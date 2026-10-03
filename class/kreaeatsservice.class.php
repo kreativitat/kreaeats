@@ -9,6 +9,7 @@ require_once __DIR__.'/kreaeatsreport.class.php';
 require_once __DIR__.'/kreaeatsautomatch.class.php';
 require_once __DIR__.'/kreaeatsapproxmatch.class.php';
 require_once __DIR__.'/kreaeatsautobank.class.php';
+require_once __DIR__.'/kreaeatsprofitability.class.php';
 
 /** Transactional evidence allocations. Never writes native accounting or bank records. */
 class KreaEatsService
@@ -253,7 +254,9 @@ class KreaEatsService
             $result = $this->q('SELECT s.rowid,s.fk_store,s.payout_ref,s.gross,s.fees,s.adjustments,s.net,s.review_note,s.evidence_json,r.label,b.date_start,b.date_end, (SELECT COALESCE(SUM(l.amount),0) FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.kind=\'bank\' AND l.active=1) as bank FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity);
             while ($row = $this->db->fetch_array($result)) {
                 $row = array_filter($row, 'is_string', ARRAY_FILTER_USE_KEY);
-                $period = KreaEatsReport::movementPeriod(json_decode($row['evidence_json'], true, 32, JSON_THROW_ON_ERROR), $row['date_start'], $row['date_end']);
+                $evidence = json_decode($row['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
+                $period = KreaEatsReport::movementPeriod($evidence, $row['date_start'], $row['date_end']);
+                $row['_economics'] = KreaEatsProfitability::components($evidence);
                 unset($row['evidence_json']);
                 $index[] = array_replace($row, $period);
             }
@@ -278,10 +281,15 @@ class KreaEatsService
     {
         $totals = array('gross'=>0, 'fees'=>0, 'net'=>0, 'adjustments'=>0, 'bank'=>0);
         $rows = $this->periodSettlements(0, $start, $end);
+        $components = array('marketplace'=>0, 'advertising'=>0, 'details_complete'=>true);
         foreach ($rows as $row) {
             foreach ($totals as $key=>$value) { $totals[$key] += (int) $row[$key]; }
+            foreach (array('marketplace','advertising') as $key) { $components[$key] += $row['_economics'][$key]; }
+            $components['details_complete'] = $components['details_complete'] && $row['_economics']['details_complete'];
         }
-        return array('payouts'=>count($rows)) + $totals;
+        $totals['payouts'] = count($rows);
+        $totals['profitability'] = KreaEatsProfitability::calculate($totals, $components);
+        return $totals;
     }
 
     public function availableAmount($kind, $targetId, $amount)
