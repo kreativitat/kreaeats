@@ -42,9 +42,9 @@ class KreaEatsWorkspace
         $this->profitability($totals['profitability']);
         print KreaEatsView::statusHelp();
         if ($this->user->hasRight('kreaeats', 'reconcile')) { $this->automaticSalesForm(0, $start, $end); $this->automaticBankForm(0, $start, $end); }
+        $page = min($page, max(0, (int) ceil($totals['payouts'] / 50) - 1));
         $rows = $this->service->settlements(0, $page * 50, $start, $end, $sort[0], $sort[1]);
-        $next = count($rows) > 50;
-        $this->pagination($params, $page, $next);
+        $this->pagination($params, $page, (int) $totals['payouts']);
         if (!$rows) {
             $empty = false;
             foreach ($this->service->batches() as $batch) {
@@ -69,7 +69,7 @@ class KreaEatsWorkspace
             }
             print '</tbody></table></div></section>';
         }
-        $this->pagination($params, $page, $next);
+        $this->pagination($params, $page, (int) $totals['payouts']);
     }
 
     private function profitability(array $economics)
@@ -82,13 +82,22 @@ class KreaEatsWorkspace
             print '<article><span>'.kreaeatsText('KreaEats'.$label).'</span><strong>'.($value === null ? '—' : kreaeatsEscape(price($value / 100, 0, $langs, 1, 2, 2)).' %').'</strong><small>'.kreaeatsText('KreaEats'.$label.'Help').'</small></article>';
         }
         print '<article class="ke-profit-result"><span>'.kreaeatsText('KreaEatsAfterUber').'</span><strong>'.($economics['has_data'] ? kreaeatsMoney($economics['net']) : '—').'</strong><small>'.kreaeatsText('KreaEatsAfterUberHelp').'</small></article></div>';
-        print '<div class="ke-profit-pending"><strong>'.kreaeatsText('KreaEatsBusinessProfit').': '.kreaeatsText('KreaEatsProfitUnavailable').'</strong><p>'.kreaeatsText('KreaEatsProfitUnavailableHelp').'</p></div>';
+        if (!isset($economics['costs'])) {
+            print '<div class="ke-profit-pending"><strong>'.kreaeatsText('KreaEatsBusinessProfit').': '.kreaeatsText('KreaEatsProfitUnavailable').'</strong><p>'.kreaeatsText('KreaEatsProfitUnavailableHelp').'</p></div>';
+        }
+        if (isset($economics['costs'])) {
+            $costs = $economics['costs'];
+            print '<div class="ke-profit-pending"><strong>'.kreaeatsText('KreaEatsSalesProfit').': '.($costs['profit'] === null ? kreaeatsText('KreaEatsValueUnavailable') : kreaeatsMoney($costs['profit'])).($costs['rate'] === null ? '' : ' · '.kreaeatsEscape(price($costs['rate'] / 100, 0, $langs, 1, 2, 2)).' %').'</strong>';
+            if ($costs['state'] === 'forbidden') { print '<p>'.kreaeatsText('KreaEatsCostForbidden').'</p>'; }
+            else { print '<p>'.kreaeatsText('KreaEatsKnownProductCosts').': '.kreaeatsMoney($costs['known_cost']).' · '.$costs['calculated'].' / '.$costs['total'].' '.kreaeatsText('KreaEatsCostCoverage').'</p><details><summary>'.kreaeatsText('KreaEatsProfitCalculation').'</summary><p>'.kreaeatsText('KreaEatsSalesProfitHelp').'</p></details>'; }
+            print '</div>';
+        }
         if ($economics['difference']) { print '<p class="ke-alert">'.kreaeatsText('KreaEatsProfitDifference').': '.kreaeatsMoney($economics['difference']).'</p>'; }
         if ($economics['has_data'] && $economics['sales'] <= 0) { print '<p class="ke-muted">'.kreaeatsText('KreaEatsProfitNoDenominator').'</p>'; }
         if ($economics['has_data']) {
             print '<details><summary>'.kreaeatsText('KreaEatsProfitCalculation').'</summary><dl class="ke-profit-breakdown">';
             foreach (array('sales'=>'Sales','fees'=>'Fees','advertising'=>'NetAdvertising','other_adjustments'=>'OtherAdjustments','net'=>'AfterUber') as $field=>$label) {
-                print '<dt>'.kreaeatsText('KreaEats'.$label).'</dt><dd>'.($economics[$field] === null ? kreaeatsText('KreaEatsUnavailable') : kreaeatsMoney(in_array($field, array('fees','advertising'), true) ? -$economics[$field] : $economics[$field])).'</dd>';
+                print '<dt>'.kreaeatsText('KreaEats'.$label).'</dt><dd>'.($economics[$field] === null ? kreaeatsText('KreaEatsValueUnavailable') : kreaeatsMoney(in_array($field, array('fees','advertising'), true) ? -$economics[$field] : $economics[$field])).'</dd>';
             }
             print '</dl><p class="ke-muted">'.kreaeatsText('KreaEatsProfitFormula').'</p></details>';
         }
@@ -126,13 +135,13 @@ class KreaEatsWorkspace
         print '</section>';
     }
 
-    private function pagination(array $params, $page, $next, $name = 'page')
+    private function pagination(array $params, $page, $total, $size = 50, $name = 'page')
     {
-        if (!$page && !$next) { return; }
+        $pages = (int) ceil($total / $size);
         print '<nav class="ke-pagination" aria-label="'.kreaeatsText('KreaEatsPages').'">';
-        if ($page) { print '<a href="'.kreaeatsUrl(array_merge($params, array($name=>$page - 1))).'">← '.kreaeatsText('Previous').'</a>'; }
-        print '<span>'.($page + 1).'</span>';
-        if ($next) { print '<a href="'.kreaeatsUrl(array_merge($params, array($name=>$page + 1))).'">'.kreaeatsText('Next').' →</a>'; }
+        if ($page > 0) { print '<a href="'.kreaeatsUrl(array_merge($params, array($name=>$page - 1))).'">← '.kreaeatsText('Previous').'</a>'; }
+        print '<span>'.kreaeatsText('KreaEatsPage').' '.($total ? $page + 1 : 0).' / '.$pages.' · '.$total.' '.kreaeatsText('KreaEatsItems').'</span>';
+        if ($page + 1 < $pages) { print '<a href="'.kreaeatsUrl(array_merge($params, array($name=>$page + 1))).'">'.kreaeatsText('Next').' →</a>'; }
         print '</nav>';
     }
 
@@ -158,6 +167,8 @@ class KreaEatsWorkspace
             print '<div><span>'.kreaeatsText($key).'</span><strong>'.kreaeatsMoney($value).'</strong></div>';
         }
         print '</section>';
+        $costs = $this->service->saleProfitability($s, $rows, $summary);
+        $this->profitability(KreaEatsProfitability::calculate($s + array('payouts'=>1), KreaEatsProfitability::components($rows)) + array('costs'=>$costs));
         if ($difference) { print '<p class="ke-alert">'.kreaeatsText('KreaEatsArithmeticDifference').': '.kreaeatsMoney($difference).'</p>'; }
         $kind = GETPOST('kind', 'aZ09');
         $showMatching = in_array($kind, array('sale','fee','bank'), true) || GETPOSTINT('orderrow') > 0;
@@ -173,7 +184,7 @@ class KreaEatsWorkspace
             print '<a class="ke-match-card'.($showMatching && $type === $kind ? ' is-selected' : '').'" href="'.kreaeatsUrl(array('id'=>$id, 'kind'=>$type)).'#matches"><span>'.kreaeatsText('KreaEatsMatch'.ucfirst($type)).'</span><strong>'.kreaeatsMoney($matched).' <small>/ '.kreaeatsMoney($expected).'</small></strong><div class="ke-meter"><span style="width:'.($expected > 0 ? min(100, max(0, (int) ($matched * 100 / $expected))) : 0).'%"></span></div><small>'.kreaeatsText($remaining ? 'KreaEatsRemaining' : 'KreaEatsComplete').($remaining ? ' '.kreaeatsMoney($remaining) : '').'</small></a>';
         }
         print '</section>';
-        $this->orders($s, $rows, $canEdit, $autoPlan, $summary);
+        $this->orders($s, $rows, $canEdit, $autoPlan, $summary, $costs);
         if ($canEdit && $showMatching) { $this->matching($s, $store, $period, $summary, $kind, $selected, $autoPlan[$sourceRow] ?? array()); }
         $this->breakdown($rows);
         print '<section class="ke-panel"><details'.($s['review_note'] ? ' open' : '').'><summary>'.kreaeatsText('KreaEatsExplanation').'</summary><p class="ke-muted">'.kreaeatsText('KreaEatsExplanationHelp').'</p><p>'.nl2br(kreaeatsEscape($s['review_note'])).'</p>';
@@ -214,9 +225,12 @@ class KreaEatsWorkspace
         print '</form>';
         $filters = array('start'=>$from, 'end'=>$to, 'amount'=>$remaining, 'offset'=>$page * 50, 'sort'=>$sort[0], 'direction'=>$sort[1]);
         if ($kind === 'bank' && !$allReceipts && $search === '') { $filters['exact_amount'] = $remaining; }
+        $total = $this->service->candidateCount($kind, $store, $search, $filters);
+        $page = min($page, max(0, (int) ceil($total / 50) - 1));
+        $filters['offset'] = $page * 50;
+        $params['candidatepage'] = $page;
         $candidates = $this->service->candidates($kind, $store, $search, 0, false, $filters);
-        $next = count($candidates) > 50;
-        $this->pagination($params, $page, $next, 'candidatepage');
+        $this->pagination($params, $page, $total, 50, 'candidatepage');
         if (!$candidates) {
             print '<div class="ke-search-empty"><h3>'.kreaeatsText($kind === 'bank' ? 'KreaEatsNoReceiptsTitle' : 'KreaEatsNoDocumentsTitle').'</h3><p>'.kreaeatsText($kind === 'bank' ? 'KreaEatsNoReceiptsHelp' : 'KreaEatsNoCandidates').'</p>';
             if ($kind === 'bank' && !$allReceipts && $search === '') {
@@ -244,7 +258,7 @@ class KreaEatsWorkspace
             print '</td></tr>';
         }
         print '</tbody></table></div>';
-        $this->pagination($params, $page, $next, 'candidatepage');
+        $this->pagination($params, $page, $total, 50, 'candidatepage');
         print '<p class="ke-muted">'.kreaeatsText('KreaEatsManualConfirmHelp').'</p></section>';
     }
 
@@ -319,16 +333,20 @@ class KreaEatsWorkspace
         }
     }
 
-    private function orders(array $s, array $rows, $canEdit, array $autoPlan, array $summary)
+    private function orders(array $s, array $rows, $canEdit, array $autoPlan, array $summary, array $costs)
     {
-        $entries = KreaEatsLedger::rows($s, $rows, $this->service->links($s['rowid']), $summary['link_status'] ?? array(), $autoPlan);
+        $reverse = $this->service->unmatchedUberSales($s['rowid']);
+        $entries = KreaEatsLedger::rows($s, $rows, $this->service->links($s['rowid']), $summary['link_status'] ?? array(), $autoPlan, $reverse['rows']);
         $sort = $this->sortOptions('row', array('priority','ref','date','gross','fees','net'), 'priority');
         $entries = KreaEatsLedger::sort($entries, $sort[0], $sort[1]);
         $page = max(0, GETPOSTINT('rowpage'));
-        $next = count($entries) > ($page + 1) * 25;
+        $total = count($entries);
+        $page = min($page, max(0, (int) ceil($total / 25) - 1));
         $params = array_replace($this->detailParams($s['rowid']), array('rowsort'=>$sort[0], 'rowdir'=>$sort[1]));
         print '<section class="ke-panel" id="orders"><div class="ke-heading"><div><h2>'.kreaeatsText('KreaEatsUnifiedTable').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsUnifiedHelp').'</p></div><a class="ke-button" href="'.kreaeatsUrl(array_replace($params, array('rowsort'=>'priority','rowdir'=>'asc','rowpage'=>0))).'#orders">'.kreaeatsText('KreaEatsProblemsFirst').'</a></div>';
-        $this->pagination($params, $page, $next, 'rowpage');
+        if ($reverse['state'] === 'available') { print '<p class="ke-notice">'.count($reverse['rows']).' '.kreaeatsText('KreaEatsNativeUnmatchedCount').'</p>'; }
+        elseif ($reverse['state'] === 'unconfigured') { print '<p class="ke-notice">'.kreaeatsText('KreaEatsNativeUnconfigured').'</p>'; }
+        $this->pagination($params, $page, $total, 25, 'rowpage');
         print '<div class="ke-scroll"><table class="ke-ledger"><thead><tr>';
         foreach (array('ref'=>'KreaEatsOrderReference','date'=>'Date','gross'=>'KreaEatsSales','fees'=>'KreaEatsFees','net'=>'KreaEatsPayout',''=>'KreaEatsLinkedDocuments','priority'=>'Status') as $field=>$label) {
             $this->sortHeading($label, $field, 'row', $sort, $params);
@@ -336,27 +354,54 @@ class KreaEatsWorkspace
         print '</tr></thead><tbody>';
         foreach (array_slice($entries, $page * 25, 25) as $entry) {
             $row = $entry['source'];
+            $native = $entry['native'] ?? null;
             print '<tr class="ke-ledger-'.$entry['style'].'"><td>';
-            if ($row) { print '<strong>'.kreaeatsEscape($entry['ref']).'</strong>'; }
+            if ($native) { print '<strong>'.kreaeatsText('KreaEatsNativeSale').'</strong><span class="ke-sub">'.kreaeatsEscape($native['ref']).'</span>'; }
+            elseif ($row) { print '<strong>'.kreaeatsEscape($entry['ref']).'</strong>'; }
             else { print '<strong>'.kreaeatsText('KreaEatsPayoutLevel'.ucfirst($entry['kind'])).'</strong><span class="ke-sub">'.kreaeatsText('KreaEatsWholePayout').'</span>'; }
             print '</td><td>'.($entry['date'] !== '' ? kreaeatsEscape(date('d/m/Y', strtotime($entry['date']))) : '—').'</td>';
             foreach (array('gross','fees','net') as $field) { print '<td class="ke-number">'.($entry[$field] === null ? '—' : kreaeatsMoney($entry[$field])).'</td>'; }
-            print '<td>'; $this->linkedDocuments($entry['links'], $s['rowid'], $canEdit); print '</td><td>';
+            print '<td>';
+            if ($native) {
+                print $this->targetLink('sale', $native['rowid'], $native['ref']).'<span class="ke-sub">'.kreaeatsMoney(KreaEatsReport::nativeCents($native['amount'])).' · '.kreaeatsEscape($native['external_ref']).'</span>';
+                if (!empty($native['uber_codes'])) { print '<span class="ke-sub">Uber: '.kreaeatsEscape(implode(', ', $native['uber_codes'])).'</span>'; }
+            } else { $this->linkedDocuments($entry['links'], $s['rowid'], $canEdit); }
+            print '</td><td>';
             print '<span class="ke-status ke-'.$entry['style'].'">'.kreaeatsText($entry['label']).'</span>';
-            if (!$row) { print '<span class="ke-sub">'.kreaeatsMoney($entry['used']).' / '.kreaeatsMoney($entry['expected']).'</span>'; }
-            if ($canEdit && (($row && $row['gross'] > 0 && $entry['priority'] !== 4) || (!$row && $entry['priority'] !== 4))) {
+            if (!$row && !$native) { print '<span class="ke-sub">'.kreaeatsMoney($entry['used']).' / '.kreaeatsMoney($entry['expected']).'</span>'; }
+            if ($canEdit && !$native && (($row && $row['gross'] > 0 && $entry['priority'] !== 4) || (!$row && $entry['priority'] !== 4))) {
                 print '<p><a class="ke-button" href="'.kreaeatsUrl(array('id'=>$s['rowid'],'kind'=>$entry['kind'],'orderrow'=>$row ? $row['source_row'] : 0,'rowsort'=>$sort[0],'rowdir'=>$sort[1],'rowpage'=>$page)).'#matches">'.kreaeatsText($row ? 'KreaEatsMatchOrder' : 'KreaEatsFind'.ucfirst($entry['kind'])).'</a></p>';
             }
+            if ($row && isset($costs['orders'][(int) $row['source_row']])) {
+                $orderProfit = $costs['orders'][(int) $row['source_row']];
+                print '<span class="ke-sub">'.kreaeatsText('KreaEatsSalesProfit').': '.($orderProfit['profit'] === null ? kreaeatsText('KreaEatsCost'.ucfirst($orderProfit['state'])) : kreaeatsMoney($orderProfit['profit'])).'</span>';
+            }
             if ($row) {
-                print '<details><summary>'.kreaeatsText('KreaEatsOrderDetails').'</summary>';
+                print '<details><summary>'.kreaeatsText(isset($costs['orders'][(int) $row['source_row']]) ? 'KreaEatsSaleDetails' : 'KreaEatsOrderDetails').'</summary>';
+                $this->saleProfitDetails($costs['orders'][(int) $row['source_row']] ?? array());
                 $this->refundDetails($row);
                 print '<p>'.kreaeatsText('KreaEatsAdjustments').' '.kreaeatsMoney($row['adjustments']).'</p><pre>'.kreaeatsEscape(json_encode($row['raw'], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)).'</pre></details>';
             }
             print '</td></tr>';
         }
         print '</tbody></table></div>';
-        $this->pagination($params, $page, $next, 'rowpage');
+        $this->pagination($params, $page, $total, 25, 'rowpage');
         print '</section>';
+    }
+
+    private function saleProfitDetails(array $cost)
+    {
+        if (!$cost) { return; }
+        print '<div class="ke-sub"><strong>'.kreaeatsText('KreaEatsSalesProfit').'</strong>';
+        if (isset($cost['known_cost'])) { print '<p>'.kreaeatsText('KreaEatsKnownProductCosts').': '.kreaeatsMoney($cost['known_cost']).'</p>'; }
+        if (!empty($cost['estimated'])) { print '<p>'.kreaeatsText('KreaEatsCurrentCostEstimate').'</p>'; }
+        foreach ($cost['missing'] as $product) {
+            print '<p>'.kreaeatsText('KreaEatsMissingProductCost').': ';
+            if ($product['id']) { print '<a href="'.kreaeatsEscape(dol_buildpath('/product/card.php', 1).'?id='.$product['id']).'">'.kreaeatsEscape($product['ref'].' — '.$product['label']).'</a>'; }
+            else { print kreaeatsText('KreaEatsValueUnavailable'); }
+            print ' × '.kreaeatsEscape($product['qty']).'</p>';
+        }
+        print '<p>'.kreaeatsText('KreaEatsSalesProfitHelp').'</p></div>';
     }
 
     /** Show provider evidence without treating a refund status as its justification. */

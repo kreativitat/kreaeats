@@ -10,6 +10,7 @@ require_once __DIR__.'/kreaeatsautomatch.class.php';
 require_once __DIR__.'/kreaeatsapproxmatch.class.php';
 require_once __DIR__.'/kreaeatsautobank.class.php';
 require_once __DIR__.'/kreaeatsprofitability.class.php';
+require_once __DIR__.'/kreaeatssaleprofit.class.php';
 
 /** Transactional evidence allocations. Never writes native accounting or bank records. */
 class KreaEatsService
@@ -109,6 +110,37 @@ class KreaEatsService
         if (dolibarr_set_const($this->db, 'KREAEATS_UBER_PROPERTY_ID', (string) (int) $id, 'chaine', 0, '', $this->entity) <= 0) {
             throw new RuntimeException('KreaEatsDatabaseError');
         }
+    }
+
+    /** Native payment methods are shared dictionary entries; the selection belongs to this entity. */
+    public function saveUberPaymentMethod($id)
+    {
+        if (empty($this->user->admin) || $id < 0) { throw new RuntimeException('KreaEatsForbidden'); }
+        if ($id > 0 && !$this->rows('SELECT id FROM '.MAIN_DB_PREFIX.'c_paiement WHERE id='.(int) $id.' AND active=1')) {
+            throw new RuntimeException('KreaEatsInvalidPaymentMethod');
+        }
+        require_once DOL_DOCUMENT_ROOT.'/core/lib/admin.lib.php';
+        if (dolibarr_set_const($this->db, 'KREAEATS_UBER_PAYMENT_METHOD_ID', (string) (int) $id, 'chaine', 0, '', $this->entity) <= 0) {
+            throw new RuntimeException('KreaEatsDatabaseError');
+        }
+    }
+
+    /** No link means unassociated evidence, not proof that Uber omitted a transaction. */
+    public function unmatchedUberSales($id)
+    {
+        $s = $this->settlement($id);
+        $batch = $this->provenance($id);
+        if ((int) $batch['superseded_by'] > 0) { return array('state'=>'archived', 'rows'=>array()); }
+        if (getDolGlobalInt('KREAEATS_UBER_PAYMENT_METHOD_ID') <= 0) { return array('state'=>'unconfigured', 'rows'=>array()); }
+        $period = KreaEatsReport::movementPeriod(json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR), $batch['date_start'], $batch['date_end']);
+        $rows = array();
+        $filters = array('start'=>$period['date_start'], 'end'=>$period['date_end'], 'unmatched_uber'=>true, 'sort'=>'date', 'direction'=>'asc');
+        do {
+            $filters['offset'] = count($rows);
+            $page = $this->candidates('sale', $this->store($s['fk_store']), '', 0, false, $filters);
+            $rows = array_merge($rows, array_slice($page, 0, 50));
+        } while (count($page) > 50);
+        return array('state'=>'available', 'rows'=>$rows);
     }
 
     public function stores()
@@ -289,7 +321,66 @@ class KreaEatsService
         }
         $totals['payouts'] = count($rows);
         $totals['profitability'] = KreaEatsProfitability::calculate($totals, $components);
+        $costs = array('state'=>'available', 'profit'=>0, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'sales_ht'=>0, 'rate'=>null);
+        foreach ($rows as $row) {
+            $s = $this->settlement($row['rowid']);
+            $part = $this->saleProfitability($s, json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR), $this->summary($s));
+            foreach (array('known_cost','calculated','total','sales_ht') as $key) { $costs[$key] += $part[$key]; }
+            if ($part['state'] !== 'available') { $costs['state'] = $part['state']; }
+            $costs['profit'] = $costs['profit'] !== null && $part['profit'] !== null ? $costs['profit'] + $part['profit'] : null;
+        }
+        if (!$rows) { $costs['profit'] = null; }
+        if ($costs['profit'] !== null && $costs['sales_ht'] > 0) { $costs['rate'] = (int) round($costs['profit'] * 10000 / $costs['sales_ht']); }
+        $totals['profitability']['costs'] = $costs;
         return $totals;
+    }
+
+    /** Read-only native costs, only for fully matched, unchanged one-order invoices. */
+    public function saleProfitability(array $settlement, array $sources, array $summary)
+    {
+        $result = array('state'=>'available', 'orders'=>array(), 'profit'=>null, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'estimated'=>false, 'sales_ht'=>0, 'rate'=>null);
+        if (!$this->user->hasRight('produit', 'lire') || !$this->user->hasRight('margins', 'liretous')) {
+            $result['state'] = 'forbidden';
+            return $result;
+        }
+        $this->settlement($settlement['rowid']);
+        $store = $this->store($settlement['fk_store']);
+        $links = array();
+        foreach ($this->links($settlement['rowid']) as $link) {
+            if ($link['kind'] === 'sale' && (int) $link['source_row'] > 0) { $links[(int) $link['source_row']][] = $link; }
+        }
+        $productEntities = array_filter(array_map('intval', explode(',', getEntity('product'))));
+        $profit = 0;
+        $complete = (int) $settlement['gross'] + (int) $settlement['fees'] + (int) $settlement['adjustments'] === (int) $settlement['net'];
+        foreach ($sources as $source) {
+            $rowId = (int) $source['source_row'];
+            if ((int) $source['gross'] === 0 && empty($source['order_ref'])) { $profit += (int) $source['net']; continue; }
+            $result['total']++;
+            $order = array('state'=>'unmatched', 'profit'=>null, 'rate'=>null, 'missing'=>array());
+            $group = $links[$rowId] ?? array();
+            if ((int) $source['gross'] > 0 && empty($source['difference']) && count($group) === 1) {
+                $link = $group[0];
+                $status = $summary['link_status'][(int) $link['rowid']] ?? array();
+                if (!empty($status['visible']) && empty($status['stale']) && (int) $link['amount'] === (int) $source['gross']) {
+                    $invoice = $this->candidates('sale', $store, '', (int) $link['fk_target']);
+                    if ($invoice && KreaEatsReport::nativeCents($invoice[0]['amount']) === (int) $source['gross']) {
+                        $native = $this->rows('SELECT total_ht FROM '.MAIN_DB_PREFIX.'facture WHERE rowid='.(int) $link['fk_target'].' AND entity='.$this->entity)[0];
+                        $lines = $this->rows('SELECT d.qty,d.buy_price_ht,d.special_code,d.fk_parent_line,p.rowid as product_id,p.ref as product_ref,p.label as product_label,p.cost_price,p.pmp FROM '.MAIN_DB_PREFIX.'facturedet d JOIN '.MAIN_DB_PREFIX.'facture f ON f.rowid=d.fk_facture LEFT JOIN '.MAIN_DB_PREFIX.'product p ON p.rowid=d.fk_product AND p.entity IN ('.($productEntities ? implode(',', $productEntities) : '0').') WHERE f.entity='.$this->entity.' AND f.rowid='.(int) $link['fk_target']);
+                        $order = KreaEatsSaleProfit::order($source, $native, $lines);
+                        $result['known_cost'] += $order['known_cost'];
+                        $result['estimated'] = $result['estimated'] || $order['estimated'];
+                    }
+                }
+            }
+            $result['orders'][$rowId] = $order;
+            if ($order['profit'] === null) { $complete = false; }
+            else { $profit += $order['profit']; $result['sales_ht'] += $order['sales_ht']; $result['calculated']++; }
+        }
+        if ($complete && $result['total'] > 0) {
+            $result['profit'] = $profit;
+            $result['rate'] = $result['sales_ht'] > 0 ? (int) round($profit * 10000 / $result['sales_ht']) : null;
+        }
+        return $result;
     }
 
     public function availableAmount($kind, $targetId, $amount)
@@ -334,6 +425,16 @@ class KreaEatsService
 
     public function candidates($kind, array $store, $search = '', $targetId = 0, $lock = false, array $filters = array())
     {
+        return $this->findCandidates($kind, $store, $search, $targetId, $lock, $filters, false);
+    }
+
+    public function candidateCount($kind, array $store, $search = '', array $filters = array())
+    {
+        return $this->findCandidates($kind, $store, $search, 0, false, $filters, true);
+    }
+
+    private function findCandidates($kind, array $store, $search, $targetId, $lock, array $filters, $countOnly)
+    {
         global $conf;
         $this->nativePermission($kind);
         if ((int) $store['entity'] !== $this->entity || $conf->currency !== 'EUR') {
@@ -362,8 +463,17 @@ class KreaEatsService
             }
         }
         if ($kind === 'sale' && !empty($filters['coded_only'])) {
-            if (!$uberField) { return array(); }
+            if (!$uberField) { return $countOnly ? 0 : array(); }
             $where .= " AND ef.zs_sale_properties IS NOT NULL AND ef.zs_sale_properties<>''";
+        }
+        if ($kind === 'sale' && !empty($filters['unmatched_uber'])) {
+            $method = getDolGlobalInt('KREAEATS_UBER_PAYMENT_METHOD_ID');
+            if ($method <= 0) { return $countOnly ? 0 : array(); }
+            // Payment links inherit invoice ownership; also require the payment's own entity.
+            $where .= ' AND (t.fk_mode_reglement='.$method.' OR EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'paiement_facture pf JOIN '.MAIN_DB_PREFIX.'paiement p ON p.rowid=pf.fk_paiement WHERE pf.fk_facture=t.rowid AND p.entity=t.entity AND p.fk_paiement='.$method.' AND pf.amount>0))';
+            // Any active association, including a partial/grouped one in another payout,
+            // belongs to its existing reconciliation and must not be shown as unassociated.
+            $where .= " AND NOT EXISTS (SELECT 1 FROM ".MAIN_DB_PREFIX."kreaeats_link l JOIN ".MAIN_DB_PREFIX."kreaeats_settlement s ON s.rowid=l.fk_settlement AND s.entity=l.entity JOIN ".MAIN_DB_PREFIX."kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE l.entity=t.entity AND l.fk_target=t.rowid AND l.kind='sale' AND l.active=1 AND b.superseded_by=0)";
         }
         if ($targetId) {
             $where = ' AND t.rowid='.(int) $targetId;
@@ -387,6 +497,7 @@ class KreaEatsService
             }
             $offset = max(0, (int) ($filters['offset'] ?? 0));
         }
+        if ($countOnly) { return (int) $this->rows('SELECT COUNT(*) as total FROM ('.$sql.$where.') eligible')[0]['total']; }
         $rows = $this->rows($sql.$where.' ORDER BY '.$order.$this->db->plimit($filters ? 51 : 50, $offset).($lock ? ' FOR UPDATE' : ''));
         foreach ($rows as &$row) {
             if (array_key_exists('source_properties', $row)) {

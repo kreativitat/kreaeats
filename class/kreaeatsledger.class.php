@@ -9,7 +9,7 @@
 /** Read-only presentation of source movements and payout-level evidence. */
 class KreaEatsLedger
 {
-    public static function rows(array $settlement, array $sources, array $links, array $linkStatus, array $plan)
+    public static function rows(array $settlement, array $sources, array $links, array $linkStatus, array $plan, array $unmatched = array())
     {
         $bySource = array();
         $grouped = array('sale'=>array(), 'fee'=>array(), 'bank'=>array());
@@ -62,6 +62,11 @@ class KreaEatsLedger
                 'priority'=>$stale ? 0 : ($done ? 4 : ($pending ? 3 : 1)),
                 'label'=>$stale ? 'KreaEatsStateStale' : ($done ? 'KreaEatsComplete' : ($pending ? 'KreaEatsStatePending' : 'KreaEatsRemaining')),
                 'style'=>$stale ? 'stale' : ($done ? 'matched' : ($pending ? 'pending' : 'review')));
+        }
+        foreach ($unmatched as $sale) {
+            $entries[] = array('id'=>'native-'.$sale['rowid'], 'kind'=>'sale', 'source'=>null, 'native'=>$sale, 'links'=>array(),
+                'ref'=>$sale['ref'], 'date'=>$sale['document_date'], 'gross'=>null, 'fees'=>null, 'net'=>null,
+                'priority'=>1, 'label'=>'KreaEatsNativeUnmatched', 'style'=>'review');
         }
         return $entries;
     }

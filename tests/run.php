@@ -73,6 +73,7 @@ class TestUser {
 }
 function sql($query) {
     global $db;
+    $query = str_replace(MAIN_DB_PREFIX.'facture VALUES', MAIN_DB_PREFIX.'facture (rowid,entity,ref,ref_client,ref_supplier,total_ttc,datef,fk_soc,fk_statut,type,multicurrency_code) VALUES', $query);
     if (!$db->query($query)) { throw new RuntimeException('Test SQL failed: '.$db->lasterror); }
 }
 $created=array();
@@ -89,6 +90,14 @@ try {
         $name=MAIN_DB_PREFIX.$table; $created[]=$name;
         sql('CREATE TABLE '.$name.' (rowid int PRIMARY KEY,entity int,ref varchar(64),ref_client varchar(64),ref_supplier varchar(64),total_ttc decimal(24,8),datef date,fk_soc int,fk_statut int,type int,multicurrency_code varchar(3)) ENGINE=InnoDB');
     }
+    sql('ALTER TABLE '.MAIN_DB_PREFIX.'facture ADD total_ht decimal(24,8) DEFAULT 0, ADD fk_mode_reglement int DEFAULT NULL');
+    foreach (array(
+        'facturedet'=>'rowid int PRIMARY KEY,fk_facture int,fk_product int,qty decimal(24,8),buy_price_ht decimal(24,8),special_code int DEFAULT 0,fk_parent_line int DEFAULT 0',
+        'product'=>'rowid int PRIMARY KEY,entity int,ref varchar(64),label varchar(128),cost_price decimal(24,8),pmp decimal(24,8)',
+        'paiement'=>'rowid int PRIMARY KEY,entity int,fk_paiement int',
+        'paiement_facture'=>'fk_facture int,fk_paiement int,amount decimal(24,8)',
+        'c_paiement'=>'id int PRIMARY KEY,active int'
+    ) as $table=>$fixtureColumns) { $created[]=MAIN_DB_PREFIX.$table; sql('CREATE TABLE '.MAIN_DB_PREFIX.$table.' ('.$fixtureColumns.') ENGINE=InnoDB'); }
     $created[]=MAIN_DB_PREFIX.'bank_account'; sql('CREATE TABLE '.MAIN_DB_PREFIX.'bank_account (rowid int PRIMARY KEY,entity int,currency_code varchar(3)) ENGINE=InnoDB');
     $created[]=MAIN_DB_PREFIX.'bank'; sql('CREATE TABLE '.MAIN_DB_PREFIX.'bank (rowid int PRIMARY KEY,label varchar(64),num_chq varchar(64),amount decimal(24,8),dateo date,fk_account int) ENGINE=InnoDB');
     $created[]=MAIN_DB_PREFIX.'societe_commerciaux'; sql('CREATE TABLE '.MAIN_DB_PREFIX.'societe_commerciaux (fk_soc int,fk_user int) ENGINE=InnoDB');
@@ -366,6 +375,44 @@ try {
     $service->unlink($approxId,$link['rowid'],'Review approximate association');
     check($service->automaticSales($approxId)===0 && $service->automaticSalesPlan($approxId)[1]['state']==='manual','Removed approximate association stays removed');
     $sourceEnabled=true;
+    rejects(fn()=>$service->saveUberPaymentMethod(-1),'KreaEatsForbidden');
+    rejects(fn()=>$service->saveUberPaymentMethod(999),'KreaEatsInvalidPaymentMethod');
+    $user->admin=0;
+    rejects(fn()=>$service->saveUberPaymentMethod(0),'KreaEatsForbidden');
+    $user->admin=1;
+    // Reverse matching is configured, entity-scoped and independent of source codes.
+    check($service->unmatchedUberSales($approxId)['state']==='unconfigured','Reverse check explicitly requires configuration');
+    $conf->global->KREAEATS_UBER_PAYMENT_METHOD_ID=157;
+    sql("INSERT INTO ".MAIN_DB_PREFIX."paiement VALUES (1,42,157),(2,77,157),(3,42,9)");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."paiement_facture VALUES (601,1,15.20),(602,1,15.20),(603,2,15.20)");
+    $reverse=$service->unmatchedUberSales($approxId);
+    check(array_column($reverse['rows'],'rowid')==array(601),'Unlinked invoice returns; existing other invoice and foreign entity excluded');
+    $user->denied=array('societe.client.voir');
+    check(!$service->unmatchedUberSales($approxId)['rows'],'Reverse sales obey salesperson visibility');
+    $user->denied=array();
+    sql("UPDATE ".MAIN_DB_PREFIX."paiement SET entity=77 WHERE rowid=1");
+    check(!$service->unmatchedUberSales($approxId)['rows'],'Foreign payment cannot declare a local invoice as Uber');
+    sql("UPDATE ".MAIN_DB_PREFIX."facture SET fk_mode_reglement=157 WHERE rowid=601");
+    check(count($service->unmatchedUberSales($approxId)['rows'])===1,'Native invoice payment method also declares Uber');
+    $sourceEnabled=false;
+    check(count($service->unmatchedUberSales($approxId)['rows'])===1,'Reverse payment declaration works without DoliZSynch');
+    for($i=10000;$i<10055;$i++){sql("INSERT INTO ".MAIN_DB_PREFIX."facture VALUES ($i,42,'REVERSE-$i','','',15.20,'2027-05-01',8,1,0,'EUR')");sql("UPDATE ".MAIN_DB_PREFIX."facture SET fk_mode_reglement=157 WHERE rowid=$i");}
+    check(count($service->unmatchedUberSales($approxId)['rows'])===56,'Reverse scan includes all native pages');
+    check($service->candidateCount('sale',$service->store(1),'',array('start'=>'2027-05-01','end'=>'2027-05-01','unmatched_uber'=>true,'offset'=>50))===56,'Candidate count covers all pages with identical filters');
+    check($service->candidateCount('sale',$service->store(1),'REVERSE-1000',array('start'=>'2027-05-01','end'=>'2027-05-01'))===10,'Filtered candidate total respects the search');
+    // Native product ownership and cost permission are independent of invoice visibility.
+    sql("UPDATE ".MAIN_DB_PREFIX."facture SET total_ht=13.45 WHERE rowid=602");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."product VALUES (1,43,'COST','Shared cost',2.50,3.00),(2,77,'PRIVATE','Foreign cost',1.00,2.00)");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facturedet VALUES (1,602,1,2,0,0,0)");
+    $s=$service->settlement($approxId);$rows=json_decode($s['evidence_json'],true);
+    $cost=$service->saleProfitability($s,$rows,$service->summary($s));
+    check($cost['orders'][2]['known_cost']===500 && $cost['orders'][2]['profit']!==null && $cost['profit']===null,'Shared product current cost is estimated; unmatched order prevents complete payout profit');
+    sql("UPDATE ".MAIN_DB_PREFIX."facturedet SET fk_product=2 WHERE rowid=1");
+    $cost=$service->saleProfitability($s,$rows,$service->summary($s));
+    check($cost['orders'][2]['profit']===null && $cost['orders'][2]['missing'][0]['id']===0,'Foreign product cost and reference stay hidden');
+    $user->denied=array('margins.liretous');
+    check($service->saleProfitability($s,$rows,$service->summary($s))['state']==='forbidden','Costs require native margin permission');
+    $user->denied=array();
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();

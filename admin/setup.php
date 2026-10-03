@@ -16,6 +16,8 @@ try {
         $action = GETPOST('action', 'aZ09');
         if ($action === 'property') {
             $service->saveUberProperty(GETPOSTINT('property'));
+        } elseif ($action === 'paymentmethod') {
+            $service->saveUberPaymentMethod(GETPOSTINT('paymentmethod'));
         } elseif ($action === 'store' && GETPOSTINT('verified') === 1) {
             $service->addStore(strtolower(GETPOST('uuid', 'alphanohtml')), GETPOST('label', 'alphanohtml'), GETPOSTINT('account'), GETPOSTINT('supplier'));
         } else {
@@ -30,6 +32,11 @@ try {
 }
 kreaeatsHeader($langs->transnoentities('KreaEatsSetup'));
 print '<p class="ke-notice">'.kreaeatsText('KreaEatsSetupHelp').'</p>';
+print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsUberPaymentMethod').'</h2><p>'.kreaeatsText('KreaEatsUberPaymentMethodHelp').'</p><form method="post" class="ke-toolbar">';
+kreaeatsPostFields('paymentmethod');
+print '<label>'.kreaeatsText('KreaEatsUberPaymentMethod');
+$form->select_types_paiements(getDolGlobalInt('KREAEATS_UBER_PAYMENT_METHOD_ID'), 'paymentmethod', '', 0, 1, 0, 0, 1);
+print '</label><button>'.kreaeatsText('Save').'</button></form></section>';
 print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsUberProperty').'</h2><p>'.kreaeatsText('KreaEatsUberPropertyHelp').'</p>';
 if (isModEnabled('dolizsynch')) {
     try {

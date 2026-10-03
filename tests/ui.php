@@ -60,6 +60,10 @@ class UiService {
         return $this->codesEnabled ? array(1=>array('state'=>'ready')) : array();
     }
 
+    public function saleProfitability(...$args) { return array('state'=>'available','profit'=>null,'rate'=>null,'known_cost'=>0,'calculated'=>0,'total'=>1,'orders'=>array()); }
+    public $reverseSales = array();
+    public function unmatchedUberSales($id) { return array('state'=>'available','rows'=>$this->reverseSales); }
+    public function candidateCount(...$args) { return $this->emptyCandidates ? 0 : 1; }
     public $emptyCandidates = false;
     public function candidates(...$args) { if ($this->emptyCandidates) { return array(); } return array(array('rowid'=>31,'ref'=>'Uber transfer <demo>','external_ref'=>'PAY-DEMO','document_date'=>'2026-09-08','amount'=>'12.35')); }
     public function availableAmount($kind,$id,$amount) { return 1235; }
@@ -189,4 +193,20 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'), $langs->transnoentities('
 if (isset($argv[1])) {
     file_put_contents($argv[1], '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KreaEats UI verification</title><style>body{font-family:Arial,sans-serif;margin:24px;background:#fafbfa}'.file_get_contents(dirname(__DIR__).'/css/kreaeats.css').'</style><body><p style="padding:12px;background:#fff1df">DESIGN VERIFICATION · FICTIONAL DATA · Production uses the same PHP views.</p>'.$populated.$detail.$import.'</body></html>');
 }
-echo "37 UI checks passed using rendered page controllers.\n";
+$_GET=array('id'=>1);
+$service->restaurants=array(array('rowid'=>7,'label'=>'Example restaurant','store_uuid'=>'demo'));
+$service->savedLinks=array();
+$service->refund=false;
+$service->reverseSales=array_fill(0,26,array('rowid'=>91,'ref'=>'UNMATCHED <sale>','external_ref'=>'','amount'=>'17.00','document_date'=>'2026-09-01'));
+$reverse=renderPage('kreaeatsindex.php');
+verifyUi(str_contains($reverse,'Page 1 / 2 · 29 items in total'),'Ledger pagination includes all source, native and payout rows');
+verifyUi(str_contains($reverse,'No Uber association') && str_contains($reverse,'UNMATCHED &lt;sale&gt;'),'Native unmatched sale shares the escaped unified ledger');
+verifyUi(!str_contains($reverse,'Estimated sales contribution: Reconciliation data could not be loaded'),'Unknown profit uses a value label, not a data-load error');
+verifyUi(str_contains($reverse,'ke-profitability') && str_contains($reverse,'Estimated sales contribution'),'Payout detail includes economics and cost coverage');
+$_GET=array('id'=>1,'rowpage'=>999);
+verifyUi(str_contains(renderPage('kreaeatsindex.php'),'Page 2 / 2 · 29 items in total'),'Out of range ledger page clamps to last page');
+$service->reverseSales=array();
+$_GET=array('id'=>1,'kind'=>'bank','candidatepage'=>999);
+$service->emptyCandidates=false;
+verifyUi(str_contains(renderPage('kreaeatsindex.php'),'Page 1 / 1 · 1 items in total'),'Candidate count and clamped page reflect complete result set');
+echo "43 UI checks passed using rendered page controllers.\n";
