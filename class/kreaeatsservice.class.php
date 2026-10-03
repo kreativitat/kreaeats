@@ -364,20 +364,21 @@ class KreaEatsService
         $totals['payouts'] = count($rows);
         $totals['profitability'] = KreaEatsProfitability::calculate($totals, $components);
         $totals['profitability']['report_period'] = $rows ? array('date_start'=>min(array_column($rows,'date_start')), 'date_end'=>max(array_column($rows,'date_end'))) : null;
-        $costs = array('state'=>'available', 'profit'=>0, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'sales_ht'=>0, 'rate'=>null, 'missing_products'=>array());
+        $costs = array('state'=>'available', 'profit'=>0, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'sales_ht'=>0, 'rate'=>null, 'missing_products'=>array(), 'partial'=>false, 'matched'=>0, 'payout'=>0);
         foreach ($rows as $row) {
             $s = $this->settlement($row['rowid']);
             $part = $this->saleProfitability($s, json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR), $this->summary($s));
-            foreach (array('known_cost','calculated','total','sales_ht') as $key) { $costs[$key] += $part[$key]; }
+            foreach (array('known_cost','calculated','total','sales_ht','matched','payout') as $key) { $costs[$key] += $part[$key]; }
             foreach ($part['missing_products'] as $key=>$product) {
                 if (!isset($costs['missing_products'][$key])) { $costs['missing_products'][$key] = $product; }
                 else { $costs['missing_products'][$key]['qty'] += $product['qty']; }
             }
+            $costs['partial'] = $costs['partial'] || $part['partial'];
             if ($part['state'] !== 'available') { $costs['state'] = $part['state']; }
             $costs['profit'] = $costs['profit'] !== null && $part['profit'] !== null ? $costs['profit'] + $part['profit'] : null;
         }
         if (!$rows) { $costs['profit'] = null; }
-        if ($costs['profit'] !== null && $costs['sales_ht'] > 0) { $costs['rate'] = (int) round($costs['profit'] * 10000 / $costs['sales_ht']); }
+        if ($costs['profit'] !== null && $costs['payout'] > 0) { $costs['rate'] = (int) round($costs['profit'] * 10000 / $costs['payout']); }
         $totals['profitability']['costs'] = $costs;
         return $totals;
     }
@@ -385,7 +386,7 @@ class KreaEatsService
     /** Read-only native costs, only for fully matched, unchanged one-order invoices. */
     public function saleProfitability(array $settlement, array $sources, array $summary)
     {
-        $result = array('state'=>'available', 'orders'=>array(), 'profit'=>null, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'estimated'=>false, 'sales_ht'=>0, 'rate'=>null, 'missing_products'=>array());
+        $result = array('state'=>'available', 'orders'=>array(), 'profit'=>null, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'estimated'=>false, 'sales_ht'=>0, 'rate'=>null, 'missing_products'=>array(), 'partial'=>false, 'matched'=>0, 'payout'=>(int) $settlement['net']);
         if (!$this->user->hasRight('produit', 'lire') || !$this->user->hasRight('margins', 'liretous')) {
             $result['state'] = 'forbidden';
             return $result;
@@ -397,11 +398,10 @@ class KreaEatsService
             if ($link['kind'] === 'sale' && (int) $link['source_row'] > 0) { $links[(int) $link['source_row']][] = $link; }
         }
         $productEntities = array_filter(array_map('intval', explode(',', getEntity('product'))));
-        $profit = 0;
         $complete = (int) $settlement['gross'] + (int) $settlement['fees'] + (int) $settlement['adjustments'] === (int) $settlement['net'];
         foreach ($sources as $source) {
             $rowId = (int) $source['source_row'];
-            if ((int) $source['gross'] === 0 && empty($source['order_ref'])) { $profit += (int) $source['net']; continue; }
+            if ((int) $source['gross'] === 0 && empty($source['order_ref'])) { continue; }
             $result['total']++;
             $order = array('state'=>'unmatched', 'profit'=>null, 'rate'=>null, 'missing'=>array());
             $group = $links[$rowId] ?? array();
@@ -412,8 +412,9 @@ class KreaEatsService
                     $invoice = $this->candidates('sale', $store, '', (int) $link['fk_target']);
                     if ($invoice && KreaEatsReport::nativeCents($invoice[0]['amount']) === (int) $source['gross']) {
                         $native = $this->rows('SELECT total_ht FROM '.MAIN_DB_PREFIX.'facture WHERE rowid='.(int) $link['fk_target'].' AND entity='.$this->entity)[0];
-                        $lines = $this->rows('SELECT d.qty,d.buy_price_ht,d.special_code,d.fk_parent_line,p.rowid as product_id,p.ref as product_ref,p.label as product_label,p.cost_price,p.pmp FROM '.MAIN_DB_PREFIX.'facturedet d JOIN '.MAIN_DB_PREFIX.'facture f ON f.rowid=d.fk_facture LEFT JOIN '.MAIN_DB_PREFIX.'product p ON p.rowid=d.fk_product AND p.entity IN ('.($productEntities ? implode(',', $productEntities) : '0').') WHERE f.entity='.$this->entity.' AND f.rowid='.(int) $link['fk_target']);
+                        $lines = $this->rows('SELECT d.qty,d.total_ttc,d.buy_price_ht,d.special_code,d.fk_parent_line,p.rowid as product_id,p.ref as product_ref,p.label as product_label,p.cost_price,p.pmp FROM '.MAIN_DB_PREFIX.'facturedet d JOIN '.MAIN_DB_PREFIX.'facture f ON f.rowid=d.fk_facture LEFT JOIN '.MAIN_DB_PREFIX.'product p ON p.rowid=d.fk_product AND p.entity IN ('.($productEntities ? implode(',', $productEntities) : '0').') WHERE f.entity='.$this->entity.' AND f.rowid='.(int) $link['fk_target']);
                         $order = KreaEatsSaleProfit::order($source, $native, $lines);
+                        $result['matched']++;
                         foreach ($order['missing'] as $product) {
                             $key = (int) $product['id'];
                             if (!isset($result['missing_products'][$key])) { $result['missing_products'][$key] = $product; }
@@ -425,13 +426,13 @@ class KreaEatsService
                 }
             }
             $result['orders'][$rowId] = $order;
-            if ($order['profit'] === null) { $complete = false; }
-            else { $profit += $order['profit']; $result['sales_ht'] += $order['sales_ht']; $result['calculated']++; }
+            if ($order['profit'] === null || empty($order['complete'])) { $complete = false; }
+            if (!empty($order['complete'])) { $result['calculated']++; }
+            $result['sales_ht'] += $order['sales_ht'] ?? 0;
         }
-        if ($complete && $result['total'] > 0) {
-            $result['profit'] = $profit;
-            $result['rate'] = $result['sales_ht'] > 0 ? (int) round($profit * 10000 / $result['sales_ht']) : null;
-        }
+        $result['partial'] = !$complete;
+        $result['profit'] = $result['payout'] - $result['known_cost'];
+        $result['rate'] = $result['payout'] > 0 ? (int) round($result['profit'] * 10000 / $result['payout']) : null;
         return $result;
     }
 

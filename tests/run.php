@@ -92,7 +92,7 @@ try {
     }
     sql('ALTER TABLE '.MAIN_DB_PREFIX.'facture ADD total_ht decimal(24,8) DEFAULT 0, ADD fk_mode_reglement int DEFAULT NULL');
     foreach (array(
-        'facturedet'=>'rowid int PRIMARY KEY,fk_facture int,fk_product int,qty decimal(24,8),buy_price_ht decimal(24,8),special_code int DEFAULT 0,fk_parent_line int DEFAULT 0',
+        'facturedet'=>'rowid int PRIMARY KEY,fk_facture int,fk_product int,qty decimal(24,8),buy_price_ht decimal(24,8),special_code int DEFAULT 0,fk_parent_line int DEFAULT 0,total_ttc decimal(24,8) DEFAULT 0',
         'product'=>'rowid int PRIMARY KEY,entity int,ref varchar(64),label varchar(128),cost_price decimal(24,8),pmp decimal(24,8)',
         'paiement'=>'rowid int PRIMARY KEY,entity int,fk_paiement int',
         'paiement_facture'=>'fk_facture int,fk_paiement int,amount decimal(24,8)',
@@ -403,18 +403,19 @@ try {
     // Native product ownership and cost permission are independent of invoice visibility.
     sql("UPDATE ".MAIN_DB_PREFIX."facture SET total_ht=13.45 WHERE rowid=602");
     sql("INSERT INTO ".MAIN_DB_PREFIX."product VALUES (1,43,'COST','Shared cost',2.50,3.00),(2,77,'PRIVATE','Foreign cost',1.00,2.00)");
-    sql("INSERT INTO ".MAIN_DB_PREFIX."facturedet VALUES (1,602,1,2,0,0,0)");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facturedet VALUES (1,602,1,2,0,0,0,15.20)");
     $s=$service->settlement($approxId);$rows=json_decode($s['evidence_json'],true);
     $cost=$service->saleProfitability($s,$rows,$service->summary($s));
-    check($cost['orders'][2]['known_cost']===500 && $cost['orders'][2]['profit']!==null && $cost['profit']===null,'Shared product current cost is estimated; unmatched order prevents complete payout profit');
+    check($cost['orders'][2]['known_cost']===500 && $cost['profit']===(int)$s['net']-500 && $cost['partial'],'Payout profit deducts known costs and exposes unmatched cost coverage');
+    $business=$service->dashboard('2027-05-01','2027-05-07');
+    check($business['profitability']['costs']['profit']===$business['net']-$business['profitability']['costs']['known_cost'] && $business['profitability']['costs']['partial'],'General dashboard uses the same payout-minus-costs formula');
     sql("UPDATE ".MAIN_DB_PREFIX."facturedet SET fk_product=2 WHERE rowid=1");
     $cost=$service->saleProfitability($s,$rows,$service->summary($s));
-    check($cost['orders'][2]['profit']===null && $cost['orders'][2]['missing'][0]['id']===0,'Foreign product cost and reference stay hidden');
+    check($cost['orders'][2]['partial'] && $cost['orders'][2]['missing'][0]['id']===0,'Foreign product cost and reference stay hidden');
     check($cost['missing_products'][0]['id']===0 && $cost['missing_products'][0]['ref']==='', 'Dashboard cost blockers cannot expose foreign products');
     $user->denied=array('margins.liretous');
     check($service->saleProfitability($s,$rows,$service->summary($s))['state']==='forbidden','Costs require native margin permission');
     $user->denied=array();
-    sql('ALTER TABLE '.MAIN_DB_PREFIX.'facturedet ADD total_ttc decimal(24,8) DEFAULT 0');
     sql("UPDATE ".MAIN_DB_PREFIX."facturedet SET fk_product=1,total_ttc=15.20 WHERE rowid=1");
     sql("INSERT INTO ".MAIN_DB_PREFIX."facturedet VALUES (2,601,1,1,0,0,0,15.20),(3,601,1,99,0,0,0,0),(4,603,1,99,0,0,0,200),(5,601,2,1,0,0,0,10)");
     $a=$service->salesAnalytics('2027-05-01','2027-05-01');

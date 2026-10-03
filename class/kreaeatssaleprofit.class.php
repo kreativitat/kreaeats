@@ -6,7 +6,7 @@
  * or (at your option) any later version.
  */
 
-/** Conservative sales contribution, before overheads and any Uber VAT recovery. */
+/** User-defined sales profit: Uber payout less recorded billed-product costs. */
 class KreaEatsSaleProfit
 {
     public static function costs(array $lines)
@@ -18,6 +18,8 @@ class KreaEatsSaleProfit
         foreach ($lines as $line) {
             $qty = (float) $line['qty'];
             if ($qty == 0) { continue; }
+            // POS menu components are already represented by the billed menu product.
+            if (array_key_exists('total_ttc', $line) && (float) $line['total_ttc'] == 0) { continue; }
             $unit = (float) $line['buy_price_ht'];
             $source = 'invoice';
             if ($unit <= 0) { $unit = (float) ($line['cost_price'] ?? 0); $source = 'catalogue'; }
@@ -38,10 +40,11 @@ class KreaEatsSaleProfit
     {
         $cost = self::costs($lines);
         $sales = KreaEatsReport::nativeCents($invoice['total_ht']);
-        // Full Uber charges are retained: no unverified reclaimable VAT is added to profit.
-        $result = $sales + (int) $source['fees'] + (int) $source['adjustments'] - $cost['known_cost'];
+        // The payout already includes Uber fees and adjustments. Do not deduct them twice.
+        $payout = (int) $source['net'];
+        $result = $payout - $cost['known_cost'];
         return $cost + array('state'=>$cost['complete'] ? 'calculated' : 'missing', 'sales_ht'=>$sales,
-            'profit'=>$cost['complete'] ? $result : null,
-            'rate'=>$cost['complete'] && $sales > 0 ? (int) round($result * 10000 / $sales) : null);
+            'profit'=>$result, 'partial'=>!$cost['complete'], 'payout'=>$payout,
+            'rate'=>$payout > 0 ? (int) round($result * 10000 / $payout) : null);
     }
 }

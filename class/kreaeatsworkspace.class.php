@@ -108,7 +108,7 @@ class KreaEatsWorkspace
             $costs = $economics['costs'];
             print '<div class="ke-profit-pending"><strong>'.kreaeatsText('KreaEatsSalesProfit').': '.($costs['profit'] === null ? kreaeatsText('KreaEatsValueUnavailable') : kreaeatsMoney($costs['profit'])).($costs['rate'] === null ? '' : ' · '.kreaeatsEscape(price($costs['rate'] / 100, 0, $langs, 1, 2, 2)).' %').'</strong>';
             if ($costs['state'] === 'forbidden') { print '<p>'.kreaeatsText('KreaEatsCostForbidden').'</p>'; }
-            else { print '<p>'.kreaeatsText('KreaEatsKnownProductCosts').': '.kreaeatsMoney($costs['known_cost']).' · '.$costs['calculated'].' / '.$costs['total'].' '.kreaeatsText('KreaEatsCostCoverage').'</p><details><summary>'.kreaeatsText('KreaEatsProfitCalculation').'</summary><p>'.kreaeatsText('KreaEatsSalesProfitHelp').'</p></details>'; }
+            else { print '<p>'.kreaeatsText('KreaEatsKnownProductCosts').': '.kreaeatsMoney($costs['known_cost']).' · '.($costs['matched'] ?? $costs['calculated']).' / '.$costs['total'].' '.kreaeatsText('KreaEatsCostCoverage').'</p><details><summary>'.kreaeatsText('KreaEatsProfitCalculation').'</summary><p>'.kreaeatsText('KreaEatsSalesProfitHelp').'</p></details>'; }
             print '</div>';
         }
         if ($economics['difference']) { print '<p class="ke-alert">'.kreaeatsText('KreaEatsProfitDifference').': '.kreaeatsMoney($economics['difference']).'</p>'; }
@@ -393,7 +393,7 @@ class KreaEatsWorkspace
             }
             if ($row && isset($costs['orders'][(int) $row['source_row']])) {
                 $orderProfit = $costs['orders'][(int) $row['source_row']];
-                print '<span class="ke-sub">'.kreaeatsText('KreaEatsSalesProfit').': '.($orderProfit['profit'] === null ? kreaeatsText('KreaEatsCost'.ucfirst($orderProfit['state'])) : kreaeatsMoney($orderProfit['profit'])).'</span>';
+                print '<span class="ke-sub">'.kreaeatsText('KreaEatsSalesProfit').': '.($orderProfit['profit'] === null ? kreaeatsText('KreaEatsCost'.ucfirst($orderProfit['state'])) : kreaeatsMoney($orderProfit['profit'])).(!empty($orderProfit['partial']) ? ' · '.kreaeatsText('KreaEatsProfitPartial') : '').'</span>';
             }
             if ($row) {
                 print '<details><summary>'.kreaeatsText(isset($costs['orders'][(int) $row['source_row']]) ? 'KreaEatsSaleDetails' : 'KreaEatsOrderDetails').'</summary>';

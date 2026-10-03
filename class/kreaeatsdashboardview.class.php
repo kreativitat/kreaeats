@@ -35,7 +35,10 @@ class KreaEatsDashboardView
                 $rate = $economics[$index === 1 ? 'fee_rate' : 'retained_rate'];
                 print '<div class="ke-rate">'.($rate === null ? '—' : self::number($rate / 100).' %').' '.kreaeatsText('KreaEatsOfSales').'</div>';
             }
-            if ($index === 3) { print '<div class="ke-rate">'.($costs['state'] === 'forbidden' ? kreaeatsText('KreaEatsCostForbidden') : $costs['calculated'].' / '.$costs['total'].' '.kreaeatsText('KreaEatsCostCoverage')).'</div>'; }
+            if ($index === 3) {
+                print '<div class="ke-rate">'.($costs['state'] === 'forbidden' ? kreaeatsText('KreaEatsCostForbidden') : ($card[1] === null ? kreaeatsText('KreaEatsNoReportChart') : kreaeatsMoney($economics['net']).' − '.kreaeatsMoney($costs['known_cost']))).'</div>';
+                if (!empty($costs['partial'])) { print '<span class="ke-sub">'.kreaeatsText('KreaEatsProfitPartial').'</span>'; }
+            }
             print '<small>'.kreaeatsText($card[2]).'</small></article>';
         }
         print '</div>';
@@ -68,8 +71,9 @@ class KreaEatsDashboardView
         if ($costs['state'] === 'forbidden') { return; }
         print '<details class="ke-profit-focus" id="profit"><summary>'.kreaeatsText('KreaEatsProfitDetails').'</summary><div class="ke-profit-result">';
         if ($costs['profit'] !== null && isset($costs['rate'])) { print '<span>'.self::number($costs['rate']/100).' % · '.kreaeatsText('KreaEatsMarginNetSales').'</span>'; }
-        print '</div><div class="ke-profit-detail"><p>'.$costs['calculated'].' / '.$costs['total'].' '.kreaeatsText('KreaEatsCostCoverage').'</p>';
-        if ($costs['profit'] === null) { print '<p>'.kreaeatsText('KreaEatsProfitBlocked').'</p>'; }
+        print '</div><div class="ke-profit-detail"><p>'.($costs['matched'] ?? $costs['calculated']).' / '.$costs['total'].' '.kreaeatsText('KreaEatsCostCoverage').'</p>';
+        print '<p>'.kreaeatsText('KreaEatsSalesProfitHelp').'</p>';
+        if (!empty($costs['partial'])) { print '<p>'.kreaeatsText('KreaEatsProfitPartialHelp').'</p>'; }
         $products = $costs['missing_products'] ?? array();
         if ($products) {
             print '<details><summary>'.kreaeatsText('KreaEatsReviewProductCosts').' ('.count($products).')</summary><ul class="ke-cost-links">';
