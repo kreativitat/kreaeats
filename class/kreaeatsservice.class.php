@@ -694,14 +694,12 @@ class KreaEatsService
             if (count($page) < 51) { break; }
         }
         // Competing Uber orders in any active payout of this company can claim the same native sale.
-        $sources = $this->rows('SELECT s.rowid,s.fk_store,s.evidence_json FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND b.superseded_by=0');
-        foreach ($sources as $source) {
-            foreach (json_decode($source['evidence_json'], true, 32, JSON_THROW_ON_ERROR) as $row) {
-                $row['_uid'] = $source['rowid'].':'.$row['source_row'];
-                $allRows[] = $row;
-                $key = KreaEatsAutoMatch::sourceKey($row);
-                if ((int) $source['fk_store'] === (int) $store['rowid'] && $key !== '' && (int) $row['gross'] !== 0) { $sourceCounts[$key] = ($sourceCounts[$key] ?? 0) + 1; }
-            }
+        require_once __DIR__.'/kreaeatsmatchsources.class.php';
+        foreach (KreaEatsMatchSources::read($this->db, $this->entity) as $source) {
+            $row = $source['row'];
+            $key = KreaEatsAutoMatch::sourceKey($row);
+            if ((int) $source['store'] === (int) $store['rowid'] && $key !== '' && (int) $row['gross'] !== 0) { $sourceCounts[$key] = ($sourceCounts[$key] ?? 0) + 1; }
+            if ((int) $row['gross'] > 0 && empty($row['difference'])) { $allRows[] = $row; }
         }
         foreach ($evidence as &$row) { $row['_uid'] = $id.':'.$row['source_row']; }
         unset($row);
