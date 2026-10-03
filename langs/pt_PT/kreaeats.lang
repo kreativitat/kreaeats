@@ -333,7 +333,7 @@ KreaEatsSaleDetails=Detalhes da venda e custos dos produtos
 KreaEatsReportedSales=Relatórios Uber · após descontos e reembolsos, com IVA.
 KreaEatsProfitShort=Após custos dos produtos e encargos Uber, antes dos custos de estrutura. Custos em falta mantêm o resultado por apurar.
 KreaEatsOfSales=das vendas reportadas
-KreaEatsMoneyPath=Das vendas ao valor a receber
+KreaEatsMoneyPath=Como é calculado o valor a receber
 KreaEatsReportSource=Relatórios Uber · valores com IVA
 KreaEatsNativeTrend=Evolução das vendas
 KreaEatsNativeSource=Vendas Uber registadas no Dolibarr · datas das faturas selecionadas
@@ -371,3 +371,20 @@ KreaEatsGeneralDashboard=Painel do negócio
 KreaEatsPeriodDashboard=Painel do período
 KreaEatsImportedMovements=Uber · datas dos movimentos importados:
 KreaEatsNativeDates=Dolibarr · datas das faturas:
+
+KreaEatsMoneyEquationHelp=Vendas − encargos Uber + acertos = valor a receber. Os acertos negativos reduzem este valor. As barras partem todas de zero e usam a mesma escala.
+KreaEatsWeekday1=Seg
+KreaEatsWeekday2=Ter
+KreaEatsWeekday3=Qua
+KreaEatsWeekday4=Qui
+KreaEatsWeekday5=Sex
+KreaEatsWeekday6=Sáb
+KreaEatsWeekday7=Dom
+
+KreaEatsProfitHeading=Lucro estimado das vendas
+KreaEatsMarginNetSales=margem sobre vendas sem IVA
+KreaEatsProfitBlocked=Ainda não é possível apresentar um lucro fiável: faltam custos verificáveis ou vendas integralmente associadas. O valor a receber da Uber não é lucro.
+KreaEatsReviewProductCosts=Ver produtos com custos por verificar
+KreaEatsCostLineUnknown=Linha sem produto acessível — rever na fatura
+KreaEatsCostReviewReason=Rever custos em falta, linhas especiais e componentes de menus. Um custo zero não é considerado gratuito; menus e componentes não devem ser contabilizados duas vezes.
+KreaEatsProfitDetails=Como é apurado o lucro e que custos faltam?

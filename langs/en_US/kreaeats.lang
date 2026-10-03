@@ -334,7 +334,7 @@ KreaEatsSaleDetails=Sale details and product costs
 KreaEatsReportedSales=Uber reports · after discounts and refunds, including VAT.
 KreaEatsProfitShort=After product costs and Uber charges, before overheads. Missing costs keep the result pending.
 KreaEatsOfSales=of reported sales
-KreaEatsMoneyPath=From sales to payout
+KreaEatsMoneyPath=How your payout is calculated
 KreaEatsReportSource=Uber reports · including VAT
 KreaEatsNativeTrend=Sales over time
 KreaEatsNativeSource=Uber sales recorded in Dolibarr · selected invoice dates
@@ -372,3 +372,20 @@ KreaEatsGeneralDashboard=Business dashboard
 KreaEatsPeriodDashboard=Period dashboard
 KreaEatsImportedMovements=Uber · imported movement dates:
 KreaEatsNativeDates=Dolibarr · invoice dates:
+
+KreaEatsMoneyEquationHelp=Sales − Uber charges + adjustments = expected payout. Negative adjustments reduce this amount. All bars start at zero and share the same scale.
+KreaEatsWeekday1=Mon
+KreaEatsWeekday2=Tue
+KreaEatsWeekday3=Wed
+KreaEatsWeekday4=Thu
+KreaEatsWeekday5=Fri
+KreaEatsWeekday6=Sat
+KreaEatsWeekday7=Sun
+
+KreaEatsProfitHeading=Estimated sales profit
+KreaEatsMarginNetSales=margin on sales excluding VAT
+KreaEatsProfitBlocked=A reliable profit is not yet available: verified costs or fully matched sales are missing. The Uber payout is not profit.
+KreaEatsReviewProductCosts=View products with costs to verify
+KreaEatsCostLineUnknown=Line without an accessible product — review the invoice
+KreaEatsCostReviewReason=Review missing costs, special lines and menu components. A zero cost is not assumed to be free; menus and components must not be counted twice.
+KreaEatsProfitDetails=How is profit calculated and which costs are missing?

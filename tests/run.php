@@ -410,6 +410,7 @@ try {
     sql("UPDATE ".MAIN_DB_PREFIX."facturedet SET fk_product=2 WHERE rowid=1");
     $cost=$service->saleProfitability($s,$rows,$service->summary($s));
     check($cost['orders'][2]['profit']===null && $cost['orders'][2]['missing'][0]['id']===0,'Foreign product cost and reference stay hidden');
+    check($cost['missing_products'][0]['id']===0 && $cost['missing_products'][0]['ref']==='', 'Dashboard cost blockers cannot expose foreign products');
     $user->denied=array('margins.liretous');
     check($service->saleProfitability($s,$rows,$service->summary($s))['state']==='forbidden','Costs require native margin permission');
     $user->denied=array();

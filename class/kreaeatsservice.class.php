@@ -364,11 +364,15 @@ class KreaEatsService
         $totals['payouts'] = count($rows);
         $totals['profitability'] = KreaEatsProfitability::calculate($totals, $components);
         $totals['profitability']['report_period'] = $rows ? array('date_start'=>min(array_column($rows,'date_start')), 'date_end'=>max(array_column($rows,'date_end'))) : null;
-        $costs = array('state'=>'available', 'profit'=>0, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'sales_ht'=>0, 'rate'=>null);
+        $costs = array('state'=>'available', 'profit'=>0, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'sales_ht'=>0, 'rate'=>null, 'missing_products'=>array());
         foreach ($rows as $row) {
             $s = $this->settlement($row['rowid']);
             $part = $this->saleProfitability($s, json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR), $this->summary($s));
             foreach (array('known_cost','calculated','total','sales_ht') as $key) { $costs[$key] += $part[$key]; }
+            foreach ($part['missing_products'] as $key=>$product) {
+                if (!isset($costs['missing_products'][$key])) { $costs['missing_products'][$key] = $product; }
+                else { $costs['missing_products'][$key]['qty'] += $product['qty']; }
+            }
             if ($part['state'] !== 'available') { $costs['state'] = $part['state']; }
             $costs['profit'] = $costs['profit'] !== null && $part['profit'] !== null ? $costs['profit'] + $part['profit'] : null;
         }
@@ -381,7 +385,7 @@ class KreaEatsService
     /** Read-only native costs, only for fully matched, unchanged one-order invoices. */
     public function saleProfitability(array $settlement, array $sources, array $summary)
     {
-        $result = array('state'=>'available', 'orders'=>array(), 'profit'=>null, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'estimated'=>false, 'sales_ht'=>0, 'rate'=>null);
+        $result = array('state'=>'available', 'orders'=>array(), 'profit'=>null, 'known_cost'=>0, 'calculated'=>0, 'total'=>0, 'estimated'=>false, 'sales_ht'=>0, 'rate'=>null, 'missing_products'=>array());
         if (!$this->user->hasRight('produit', 'lire') || !$this->user->hasRight('margins', 'liretous')) {
             $result['state'] = 'forbidden';
             return $result;
@@ -410,6 +414,11 @@ class KreaEatsService
                         $native = $this->rows('SELECT total_ht FROM '.MAIN_DB_PREFIX.'facture WHERE rowid='.(int) $link['fk_target'].' AND entity='.$this->entity)[0];
                         $lines = $this->rows('SELECT d.qty,d.buy_price_ht,d.special_code,d.fk_parent_line,p.rowid as product_id,p.ref as product_ref,p.label as product_label,p.cost_price,p.pmp FROM '.MAIN_DB_PREFIX.'facturedet d JOIN '.MAIN_DB_PREFIX.'facture f ON f.rowid=d.fk_facture LEFT JOIN '.MAIN_DB_PREFIX.'product p ON p.rowid=d.fk_product AND p.entity IN ('.($productEntities ? implode(',', $productEntities) : '0').') WHERE f.entity='.$this->entity.' AND f.rowid='.(int) $link['fk_target']);
                         $order = KreaEatsSaleProfit::order($source, $native, $lines);
+                        foreach ($order['missing'] as $product) {
+                            $key = (int) $product['id'];
+                            if (!isset($result['missing_products'][$key])) { $result['missing_products'][$key] = $product; }
+                            else { $result['missing_products'][$key]['qty'] += $product['qty']; }
+                        }
                         $result['known_cost'] += $order['known_cost'];
                         $result['estimated'] = $result['estimated'] || $order['estimated'];
                     }

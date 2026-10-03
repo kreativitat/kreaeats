@@ -27,7 +27,7 @@ class KreaEatsDashboardView
             array('KreaEatsSales', $economics['has_data'] ? $economics['sales'] : null, 'KreaEatsReportedSales'),
             array('KreaEatsFees', $economics['has_data'] ? $economics['fees'] : null, 'KreaEatsFeesHint'),
             array('KreaEatsPayout', $economics['has_data'] ? $economics['net'] : null, 'KreaEatsAfterUberHelp'),
-            array('KreaEatsSalesProfit', $costs['profit'], 'KreaEatsProfitShort')
+            array('KreaEatsProfitHeading', $costs['profit'], 'KreaEatsProfitShort')
         );
         foreach ($cards as $index=>$card) {
             print '<article><span>'.kreaeatsText($card[0]).'</span><strong>'.($card[1] === null ? kreaeatsText('KreaEatsValueUnavailable') : kreaeatsMoney($card[1])).'</strong>';
@@ -38,7 +38,9 @@ class KreaEatsDashboardView
             if ($index === 3) { print '<div class="ke-rate">'.($costs['state'] === 'forbidden' ? kreaeatsText('KreaEatsCostForbidden') : $costs['calculated'].' / '.$costs['total'].' '.kreaeatsText('KreaEatsCostCoverage')).'</div>'; }
             print '<small>'.kreaeatsText($card[2]).'</small></article>';
         }
-        print '</div><div class="ke-visual-grid"><section class="ke-panel ke-cash-panel"><div class="ke-chart-heading"><div><h2>'.kreaeatsText('KreaEatsMoneyPath').'</h2><p>'.kreaeatsText('KreaEatsReportSource').'</p></div><span class="ke-badge">'.kreaeatsText('KreaEatsCommissionRate').' '.($economics['commission_rate'] === null ? '—' : self::number($economics['commission_rate'] / 100).' %').'</span></div>';
+        print '</div>';
+        self::profit($costs);
+        print '<div class="ke-visual-grid"><section class="ke-panel ke-cash-panel"><div class="ke-chart-heading"><div><h2>'.kreaeatsText('KreaEatsMoneyPath').'</h2><p>'.kreaeatsText('KreaEatsReportSource').'</p></div><span class="ke-badge">'.kreaeatsText('KreaEatsCommissionRate').' '.($economics['commission_rate'] === null ? '—' : self::number($economics['commission_rate'] / 100).' %').'</span></div>';
         self::bridge($economics);
         print '</section><section class="ke-panel"><div class="ke-chart-heading"><div><h2>'.kreaeatsText('KreaEatsNativeTrend').'</h2><p>'.kreaeatsText('KreaEatsNativeSource').'</p></div></div><div class="ke-mini-kpis"><span><strong>'.$analytics['invoices'].'</strong>'.kreaeatsText('KreaEatsNativeInvoices').'</span><span><strong>'.($analytics['average'] === null ? '—' : kreaeatsMoney($analytics['average'])).'</strong>'.kreaeatsText('KreaEatsAverageTicket').'</span><span><strong>'.kreaeatsMoney($analytics['sales']).'</strong>'.kreaeatsText('KreaEatsNativeSales').'</span></div>';
         self::trend($analytics);
@@ -61,32 +63,74 @@ class KreaEatsDashboardView
         print '</div><details class="ke-data-note"><summary>'.kreaeatsText('KreaEatsDataCoverage').'</summary><p>'.kreaeatsText('KreaEatsAnalyticsCoverage').'</p></details></section></section>';
     }
 
+    private static function profit(array $costs)
+    {
+        if ($costs['state'] === 'forbidden') { return; }
+        print '<details class="ke-profit-focus" id="profit"><summary>'.kreaeatsText('KreaEatsProfitDetails').'</summary><div class="ke-profit-result">';
+        if ($costs['profit'] !== null && isset($costs['rate'])) { print '<span>'.self::number($costs['rate']/100).' % · '.kreaeatsText('KreaEatsMarginNetSales').'</span>'; }
+        print '</div><div class="ke-profit-detail"><p>'.$costs['calculated'].' / '.$costs['total'].' '.kreaeatsText('KreaEatsCostCoverage').'</p>';
+        if ($costs['profit'] === null) { print '<p>'.kreaeatsText('KreaEatsProfitBlocked').'</p>'; }
+        $products = $costs['missing_products'] ?? array();
+        if ($products) {
+            print '<details><summary>'.kreaeatsText('KreaEatsReviewProductCosts').' ('.count($products).')</summary><ul class="ke-cost-links">';
+            foreach ($products as $product) {
+                print '<li>';
+                if ($product['id']) { print '<a href="'.kreaeatsEscape(dol_buildpath('/product/card.php',1).'?id='.(int) $product['id']).'">'.kreaeatsEscape($product['ref'].' · '.$product['label']).'</a>'; }
+                else { print kreaeatsText('KreaEatsCostLineUnknown'); }
+                print '</li>';
+            }
+            print '</ul><p>'.kreaeatsText('KreaEatsCostReviewReason').'</p></details>';
+        }
+        print '</div></details>';
+    }
+
     private static function bridge(array $e)
     {
         if (!$e['has_data']) { print '<p class="ke-chart-empty">'.kreaeatsText('KreaEatsNoReportChart').'</p>'; return; }
         $adjustments = $e['net'] - $e['sales'] + $e['fees'] + $e['difference'];
-        $steps = array(array(0,$e['sales'],'KreaEatsSales',$e['sales']),array($e['sales'],$e['sales']-$e['fees'],'KreaEatsFees',-$e['fees']),array($e['sales']-$e['fees'],$e['sales']-$e['fees']+$adjustments,'KreaEatsAdjustments',$adjustments),array(0,$e['net'],'KreaEatsPayout',$e['net']));
-        $values=array_merge(array(0),array_column($steps,0),array_column($steps,1));$min=min($values);$max=max($values);$range=max(1,$max-$min);
-        print '<svg viewBox="0 0 620 245" class="ke-bridge" role="img" aria-label="'.kreaeatsText('KreaEatsMoneyPath').'"><title>'.kreaeatsText('KreaEatsMoneyPath').'</title>';
-        $zero=185-(0-$min)*135/$range;
-        print '<line x1="20" y1="'.$zero.'" x2="600" y2="'.$zero.'" stroke="#d8e2ea"/>';
-        foreach($steps as $i=>$step){$y1=185-($step[0]-$min)*135/$range;$y2=185-($step[1]-$min)*135/$range;$x=35+$i*150;$color=$i===1?'#c98959':($i===3?'#183f56':'#719fac');
-            print '<g><title>'.kreaeatsText($step[2]).': '.kreaeatsMoney($step[3]).'</title><rect x="'.$x.'" y="'.min($y1,$y2).'" width="100" height="'.max(2,abs($y1-$y2)).'" rx="5" fill="'.$color.'"/><text x="'.($x+50).'" y="'.(min($y1,$y2)-12).'" text-anchor="middle">'.kreaeatsMoney($step[3]).'</text><text x="'.($x+50).'" y="218" text-anchor="middle" class="ke-axis">'.kreaeatsText(array('KreaEatsChartSales','KreaEatsChartFees','KreaEatsChartAdjustments','KreaEatsChartPayout')[$i]).'</text></g>';
+        $steps = array(
+            array('KreaEatsChartSales', $e['sales'], 'sale'),
+            array('KreaEatsChartFees', -$e['fees'], 'fee'),
+            array('KreaEatsChartAdjustments', $adjustments, 'adjustment'),
+            array('KreaEatsChartPayout', $e['net'], 'total')
+        );
+        $maximum = max(1, max(array_map('abs', array_column($steps, 1))));
+        print '<div class="ke-money-equation" aria-label="'.kreaeatsText('KreaEatsMoneyPath').'">';
+        foreach ($steps as $step) {
+            $sign = $step[2] === 'total' ? '=' : ($step[1] < 0 ? '−' : ($step[2] === 'sale' ? '' : '+'));
+            print '<div class="ke-money-row ke-money-'.$step[2].'"><span class="ke-money-sign" aria-hidden="true">'.$sign.'</span><div><span>'.kreaeatsText($step[0]).'</span><div class="ke-money-track" aria-hidden="true"><span style="width:'.sprintf('%.2F',100 * abs($step[1]) / $maximum).'%"></span></div></div><strong aria-label="'.kreaeatsEscape(strip_tags(kreaeatsMoney($step[1]))).'">'.kreaeatsMoney(in_array($step[2], array('fee','adjustment'), true) ? abs($step[1]) : $step[1]).'</strong></div>';
         }
-        print '</svg>';
+        print '</div><p class="ke-money-help">'.kreaeatsText('KreaEatsMoneyEquationHelp').'</p>';
         if ($e['difference']) { print '<p class="ke-alert">'.kreaeatsText('KreaEatsProfitDifference').': '.kreaeatsMoney($e['difference']).'</p>'; }
+    }
+
+    private static function chartDate($date, $monthly)
+    {
+        if ($monthly) { return date('m/Y', strtotime($date.'-01')); }
+        return kreaeatsText('KreaEatsWeekday'.date('N', strtotime($date))).' · '.date('d/m', strtotime($date));
     }
 
     private static function trend(array $a)
     {
         if (!$a['days']) { print '<p class="ke-chart-empty">'.kreaeatsText('KreaEatsNoNativeTrend').'</p>'; return; }
-        $max=max(1,max(array_column($a['days'],'sales')));$count=count($a['days']);$width=560/$count;
-        print '<svg viewBox="0 0 620 180" class="ke-trend" role="img" aria-label="'.kreaeatsText('KreaEatsNativeTrend').'"><title>'.kreaeatsText('KreaEatsNativeTrend').'</title><line x1="30" y1="135" x2="590" y2="135" stroke="#d8e2ea"/>';
-        foreach($a['days'] as $i=>$day){$height=110*$day['sales']/$max;$date=$a['monthly']?date('m/Y',strtotime($day['date'].'-01')):date('d/m',strtotime($day['date']));
-            print '<g tabindex="0" aria-label="'.kreaeatsEscape($date).' '.kreaeatsMoney($day['sales']).'"><title>'.kreaeatsEscape($date).' · '.kreaeatsMoney($day['sales']).' · '.(int)$day['invoices'].' '.kreaeatsText('KreaEatsNativeInvoices').'</title><rect x="'.(30+$i*$width+1).'" y="'.(135-$height).'" width="'.max(1,$width-3).'" height="'.$height.'" rx="3" fill="#477f9b"/></g>';
+        $max = max(1, max(array_column($a['days'], 'sales')));
+        $count = count($a['days']);
+        $canvas = max(620, $count * 48 + 60);
+        $width = ($canvas - 60) / $count;
+        print '<div class="ke-trend-scroll" tabindex="0" role="region" aria-label="'.kreaeatsText('KreaEatsNativeTrend').'"><svg viewBox="0 0 '.$canvas.' 190" style="min-width:'.$canvas.'px" class="ke-trend" role="img" aria-label="'.kreaeatsText('KreaEatsNativeTrend').'"><title>'.kreaeatsText('KreaEatsNativeTrend').'</title><line x1="30" y1="135" x2="'.($canvas-30).'" y2="135" stroke="#d8e2ea"/>';
+        foreach ($a['days'] as $i=>$day) {
+            $height = 110 * $day['sales'] / $max;
+            $date = self::chartDate($day['date'], $a['monthly']);
+            $x = 30 + $i * $width;
+            $weekend = !$a['monthly'] && (int) date('N', strtotime($day['date'])) >= 6;
+            print '<g tabindex="0" aria-label="'.kreaeatsEscape($date).' '.kreaeatsMoney($day['sales']).'"><title>'.kreaeatsEscape($date).' · '.kreaeatsMoney($day['sales']).' · '.(int) $day['invoices'].' '.kreaeatsText('KreaEatsNativeInvoices').'</title><rect x="'.($x+5).'" y="'.(135-$height).'" width="'.max(1,$width-10).'" height="'.$height.'" rx="3" fill="'.($weekend ? '#294f67' : '#719fac').'"/>';
+            if (!$a['monthly']) {
+                print '<text x="'.($x+$width/2).'" y="155" text-anchor="middle" class="ke-axis">'.kreaeatsText('KreaEatsWeekday'.date('N',strtotime($day['date']))).'</text>';
+            }
+            print '<text x="'.($x+$width/2).'" y="173" text-anchor="middle" class="ke-axis">'.kreaeatsEscape($a['monthly'] ? $date : date('d/m',strtotime($day['date']))).'</text></g>';
         }
-        print '<text x="30" y="165" class="ke-axis">'.kreaeatsEscape($a['days'][0]['date']).'</text><text x="590" y="165" text-anchor="end" class="ke-axis">'.kreaeatsEscape($a['days'][$count-1]['date']).'</text></svg><details class="ke-data-note"><summary>'.kreaeatsText('KreaEatsChartValues').'</summary><div class="ke-scroll"><table><tr><th>'.kreaeatsText('Date').'</th><th>'.kreaeatsText('KreaEatsNativeInvoices').'</th><th>'.kreaeatsText('KreaEatsNativeSales').'</th></tr>';
-        foreach($a['days'] as $day){print '<tr><td>'.kreaeatsEscape($day['date']).'</td><td>'.(int)$day['invoices'].'</td><td>'.kreaeatsMoney($day['sales']).'</td></tr>';}
+        print '</svg></div><details class="ke-data-note"><summary>'.kreaeatsText('KreaEatsChartValues').'</summary><div class="ke-scroll"><table><tr><th>'.kreaeatsText('Date').'</th><th>'.kreaeatsText('KreaEatsNativeInvoices').'</th><th>'.kreaeatsText('KreaEatsNativeSales').'</th></tr>';
+        foreach ($a['days'] as $day) { print '<tr><td>'.kreaeatsEscape(self::chartDate($day['date'],$a['monthly'])).'</td><td>'.(int) $day['invoices'].'</td><td>'.kreaeatsMoney($day['sales']).'</td></tr>'; }
         print '</table></div></details>';
     }
 }

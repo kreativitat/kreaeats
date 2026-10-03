@@ -214,7 +214,7 @@ verifyUi(str_contains(renderPage('kreaeatsindex.php'),'Page 1 / 1 · 1 items in 
 $_GET=array('id'=>1,'kind'=>'sale','productsort'=>'quantity');
 $visual=renderPage('kreaeatsindex.php');
 verifyUi(str_contains($visual,'Uber · imported movement dates:') && str_contains($visual,'Dolibarr · invoice dates:'),'Different data sources show their actual date intervals');
-verifyUi(substr_count($visual,'<svg')===2 && str_contains($visual,'role="img"'),'Dashboard has two accessible charts');
+verifyUi(substr_count($visual,'<svg')===1 && str_contains($visual,'ke-money-equation') && str_contains($visual,'role="img"'),'Dashboard has explicit payout arithmetic and an accessible trend');
 verifyUi(str_contains($visual,'Demo &lt;burger&gt;') && !str_contains($visual,'Demo <burger>'),'Product names are escaped');
 verifyUi(str_contains($visual,'productsort=amount') && str_contains($visual,'aria-current="true"'),'Product ranking switch retains navigation');
 verifyUi(strpos($visual,'id="matches"')<strpos($visual,'id="orders"'),'Explicit document search appears before the long ledger');
@@ -222,4 +222,16 @@ verifyUi(str_contains($visual,'<details class="ke-tools" id="automation">') && s
 $_GET=array('range'=>'all');
 $history=renderPage('kreaeatsindex.php');
 verifyUi(str_contains($history,'name="end" value="2026-09-30"'),'General dashboard supports all imported history');
-echo "50 UI checks passed using rendered page controllers.\n";
+verifyUi(str_contains($visual,'Tue · 01/09') && str_contains($visual,'>Tue</text>'),'Weekday appears in trend labels and accessible values');
+verifyUi(str_contains($visual,'Estimated sales profit') && str_contains($visual,'A reliable profit is not yet available'),'Profit is prominent and unknown costs remain explicit');
+$economics=KreaEatsProfitability::calculate(array('payouts'=>1,'gross'=>1520,'fees'=>-360,'net'=>1235,'adjustments'=>75),array('marketplace'=>300,'advertising'=>25,'details_complete'=>true));
+$economics['costs']=array('state'=>'available','profit'=>null,'known_cost'=>0,'calculated'=>0,'total'=>1,'missing_products'=>array(array('id'=>7,'ref'=>'P','label'=>'Missing <cost>','qty'=>1)));
+ob_start(); KreaEatsDashboardView::render($economics,$service->salesAnalytics('2026-09-01','2026-09-30'),array()); $profitHtml=ob_get_clean();
+verifyUi(str_contains($profitHtml,'Missing &lt;cost&gt;') && str_contains($profitHtml,'/product/card.php?id=7'),'Dashboard provides escaped native links to unresolved product costs');
+$economics['costs']['state']='forbidden';
+ob_start(); KreaEatsDashboardView::render($economics,$service->salesAnalytics('2026-09-01','2026-09-30'),array()); $privateHtml=ob_get_clean();
+verifyUi(!str_contains($privateHtml,'Missing &lt;cost&gt;'),'Missing product details are hidden without margin permission');
+$economics['costs']=array('state'=>'available','profit'=>-200,'rate'=>-1000,'calculated'=>1,'total'=>1);
+ob_start(); KreaEatsDashboardView::render($economics,$service->salesAnalytics('2026-09-01','2026-09-30'),array()); $lossHtml=ob_get_clean();
+verifyUi(str_contains($lossHtml,'-2,00 €') && str_contains($lossHtml,'-10,00 %'),'Verified loss and negative margin stay visible');
+echo "55 UI checks passed using rendered page controllers.\n";
