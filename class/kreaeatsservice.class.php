@@ -91,7 +91,7 @@ class KreaEatsService
         if ($store <= 0) {
             return array();
         }
-        require_once DOL_DOCUMENT_ROOT.'/custom/dolizsynch/class/zsproductpropertyservice.class.php';
+        require_once DOL_DOCUMENT_ROOT.'/custom/kreaflow/class/zsproductpropertyservice.class.php';
         $service = new ZSProductPropertyService($this->db);
         return array_filter($service->fetchDefinitionsForStore($store), static function ($property) {
             return !empty($property['ativo']) && ($property['tipo_dados'] ?? '') === 'string';
