@@ -1,3 +1,8 @@
+## [1.19.4] - 2026-11-05
+
+### Fixed
+- Preserve visible split-payout review outcomes separately from operational failures during unattended collection, without changing source coverage or weakening import protection.
+
 ## [1.19.3] - 2026-11-05
 
 ### Fixed

@@ -19,7 +19,7 @@ class KreaEatsAutomation
     {
         KreaEatsReport::date($start); KreaEatsReport::date($end);
         $sync = new KreaEatsSync($this->service, $this->client);
-        $result = array('imports'=>0, 'pending'=>0, 'preserved'=>0, 'errors'=>array(), 'matching'=>array());
+        $result = array('imports'=>0, 'pending'=>0, 'preserved'=>0, 'reviews'=>array(), 'errors'=>array(), 'matching'=>array());
         foreach ($this->service->stores() as $store) {
             try {
                 // Collect existing requests, including browser requests, before planning new gaps.
@@ -29,12 +29,12 @@ class KreaEatsAutomation
                     if ($report['report_type'] !== 'PAYMENT_DETAILS_REPORT' || in_array($report['id'], $known, true)) { continue; }
                     if ($report['start_date'] < $start || $report['end_date'] > date('Y-m-d')) { continue; }
                     try { $this->record($sync->collect($store['rowid'], $report['id'], false), $result); }
-                    catch (Throwable $e) { $result['errors'][] = array('operation'=>'collect', 'report'=>$report['id'], 'code'=>$this->code($e)); }
+                    catch (Throwable $e) { $this->reportFailure(array('operation'=>'collect', 'report'=>$report['id']), $e, $result); }
                 }
                 foreach ($sync->plan($store['rowid'], $start, $end) as $part) {
                     if ($part['state'] === 'preserved') { continue; }
                     try { $this->record($sync->request($store['rowid'], $part['start'], $part['end']), $result); }
-                    catch (Throwable $e) { $result['errors'][] = array('operation'=>'request', 'start'=>$part['start'], 'end'=>$part['end'], 'code'=>$this->code($e)); }
+                    catch (Throwable $e) { $this->reportFailure(array('operation'=>'request', 'start'=>$part['start'], 'end'=>$part['end']), $e, $result); }
                 }
             } catch (Throwable $e) { $result['errors'][] = array('operation'=>'store', 'store'=>(int) $store['rowid'], 'code'=>$this->code($e)); }
         }
@@ -49,6 +49,14 @@ class KreaEatsAutomation
     private function code($e)
     {
         return preg_match('/^KreaEats[A-Za-z]+$/D', $e->getMessage()) ? $e->getMessage() : 'KreaEatsAutomationError';
+    }
+
+    private function reportFailure(array $context, $e, array &$result)
+    {
+        $failure = $context + array('code'=>$this->code($e));
+        // The import guard preserved the source; a split payout needs operator review.
+        // Keep it visible without treating it as a failed transport or parser operation.
+        $result[$failure['code'] === 'KreaEatsPayoutAlreadyImported' ? 'reviews' : 'errors'][] = $failure;
     }
 
     private function record(array $item, array &$result)

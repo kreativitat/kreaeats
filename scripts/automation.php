@@ -43,7 +43,7 @@ try {
     $result = $automation->run($start, $end);
     $failed = count($result['errors']);
     foreach ($result['matching'] as $part) { $failed += $part['failed'] + (int) $part['skipped']; }
-    $result = array('entity'=>$entity, 'state'=>$failed ? 'attention' : 'ok', 'date_start'=>$start, 'date_end'=>$end, 'finished_at'=>date(DATE_ATOM)) + $result;
+    $result = array('entity'=>$entity, 'state'=>($failed || $result['reviews']) ? 'attention' : 'ok', 'operational_ok'=>$failed === 0, 'date_start'=>$start, 'date_end'=>$end, 'finished_at'=>date(DATE_ATOM)) + $result;
     $json = json_encode($result, JSON_THROW_ON_ERROR)."\n";
     $status = $private.'/automation-'.$entity.'.json';
     file_put_contents($status.'.tmp', $json, LOCK_EX); rename($status.'.tmp', $status);

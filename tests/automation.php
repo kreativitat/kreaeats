@@ -28,4 +28,9 @@ $s->importError='KreaEatsReportChanged';$result=$a->run('2026-09-01','2026-09-07
 $s->importError='KreaEatsOverlappingReport';$s->coverage=array(array('date_start'=>'2026-09-01','date_end'=>'2026-09-07','protected'=>1));
 $result=$a->run('2026-09-01','2026-09-07');syncCheck($result['preserved']===1 && !$result['errors']);
 $c->meta['entity']=77;$result=$a->run('2026-09-01','2026-09-07');syncCheck($result['errors'][0]['code']==='KreaEatsForbidden');
+$c->meta['entity']=42;$s->coverage=array();$s->importError='KreaEatsPayoutAlreadyImported';
+$result=$a->run('2026-09-01','2026-09-07');
+syncCheck(!$result['errors'] && count($result['reviews'])>0 && $result['reviews'][0]['code']==='KreaEatsPayoutAlreadyImported');
+$s->importError='KreaEatsUnknownSchema';$result=$a->run('2026-09-01','2026-09-07');
+syncCheck(count($result['errors'])>0 && !$result['reviews']);
 echo "Automation checks passed.\n";

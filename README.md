@@ -1,6 +1,6 @@
 # KreaEats
 
-A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.19.3**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.
+A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.19.4**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.
 
 ## Daily use
 
@@ -51,4 +51,4 @@ Version 1.16.0 provides `scripts/automation.php`, a CLI-only entry point for `ru
 
 Keep `automation.json` in the sibling private `kreaeats` directory, mode 0600. It contains `start_date` and an `entities` map whose values each contain the company-specific non-admin `user_id`. Service users need KreaEats read/import/reconcile and native customer/supplier invoice, bank and all-customer read permissions. They need no native financial write permissions. Company identity and permissions are rechecked on every invocation.
 
-New requests cover missing history up to the most recent complete Sunday after a three-day grace period. Existing report requests are collected first. Reviewed coverage, changed source hashes, ambiguous matches and unsupported refunds remain protected. Late native invoices and receipts are rechecked across retained evidence on every cycle. Status files expose pending work and failures; Docker health indicates operational errors. Reconciliation associates existing documents and never creates payments or marks invoices paid.
+New requests cover missing history up to the most recent complete Sunday after a three-day grace period. Existing report requests are collected first. Reviewed coverage, changed source hashes, ambiguous matches and unsupported refunds remain protected. Late native invoices and receipts are rechecked across retained evidence on every cycle. Status files expose pending work, preserved split-payout `reviews` and operational `errors` separately. A review keeps the company in `attention`; `operational_ok` and worker health describe execution rather than reconciliation completeness. Reconciliation associates existing documents and never creates payments or marks invoices paid.
