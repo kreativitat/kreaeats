@@ -843,6 +843,56 @@ class KreaEatsService
         return $result;
     }
 
+    /** Supplier invoice association requires full payout identity, exact fee and unique ownership. */
+    public function automaticFees($id)
+    {
+        $this->permit('reconcile');
+        return $this->transaction(function () use ($id) {
+            $initial = $this->settlement($id);
+            $store = $this->store($initial['fk_store'], true);
+            $s = $this->settlement($id, true);
+            if ((int) $this->provenance($id)['superseded_by']) { throw new RuntimeException('KreaEatsArchivedReport'); }
+            if ($this->summary($s)['state'] === 'stale') { throw new RuntimeException('KreaEatsAutoStale'); }
+            $amount = -(int) $s['fees'];
+            $reference = KreaEatsAutoBank::reference($s['payout_ref']);
+            if ($amount <= 0 || $reference === '') { return 0; }
+            // Respect removed, partial and existing associations; do not recreate an operator's unlink.
+            if ($this->rows("SELECT rowid FROM ".MAIN_DB_PREFIX."kreaeats_link WHERE entity=".$this->entity." AND fk_settlement=".(int) $id." AND kind='fee'")) { return 0; }
+            $sources = $this->rows('SELECT s.payout_ref FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity WHERE s.entity='.$this->entity.' AND r.fk_supplier='.(int) $store['fk_supplier'].' AND b.superseded_by=0');
+            $count = 0;
+            foreach ($sources as $source) { if (KreaEatsAutoBank::reference($source['payout_ref']) === $reference) { $count++; } }
+            if ($count !== 1) { return 0; }
+            $matches = array();
+            $pattern = '/(?<![A-Z0-9])'.preg_quote($reference, '/').'(?![A-Z0-9])/i';
+            for ($offset = 0; ; $offset += 50) {
+                $page = $this->candidates('fee', $store, $reference, 0, true, array('offset'=>$offset));
+                foreach (array_slice($page, 0, 50) as $candidate) {
+                    if (preg_match($pattern, $candidate['ref']) || preg_match($pattern, (string) $candidate['external_ref'])) { $matches[] = $candidate; }
+                }
+                if (count($page) < 51) { break; }
+            }
+            if (count($matches) !== 1) { return 0; }
+            $target = $matches[0];
+            if (KreaEatsReport::nativeCents($target['amount']) !== $amount || $this->availableAmount('fee', $target['rowid'], $target['amount']) !== $amount) { return 0; }
+            $reason = 'Automatic supplier invoice match: unique full payout reference and exact fee total including VAT.';
+            $key = substr(hash('sha256', 'auto-fee-v1|'.$this->entity.'|'.$id.'|'.$target['rowid']), 0, 32);
+            $this->allocateLocked($id, 'fee', $target['rowid'], $amount, $reason, hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), 0, $key);
+            return 1;
+        });
+    }
+
+    public function automaticFeesPeriod($start, $end)
+    {
+        $this->permit('reconcile');
+        KreaEatsReport::date($start); KreaEatsReport::date($end);
+        $result = array('matched'=>0, 'failed'=>0, 'skipped'=>false);
+        foreach ($this->periodSettlements(0, $start, $end) as $row) {
+            try { $result['matched'] += $this->automaticFees($row['rowid']); }
+            catch (Throwable $e) { $result['failed']++; dol_syslog('KreaEats automatic fee matching failed for settlement '.(int) $row['rowid'], LOG_WARNING); }
+        }
+        return $result;
+    }
+
     private function audit($id, $event, $detail)
     {
         $this->q('INSERT INTO '.MAIN_DB_PREFIX.'kreaeats_audit (entity,fk_settlement,fk_user_author,event,detail,datec) VALUES ('.$this->entity.','.(int) $id.','.(int) $this->user->id.','.$this->str($event).','.$this->str($detail).',CURRENT_TIMESTAMP)');

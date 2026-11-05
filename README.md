@@ -44,3 +44,11 @@ Run `tests/run.php` with `KREAEATS_TEST_LOCAL=1` inside the local Dolibarr conta
 ## License
 
 GPL-3.0-or-later. Copyright (C) 2026 Kreativität Works <mail@kreativitat.com>. Required third-party notices are retained.
+
+## Unattended processing
+
+Version 1.16.0 provides `scripts/automation.php`, a CLI-only entry point for `run <entity>` through a forced-command SSH key. A Docker Compose worker calls each configured company every five minutes after the previous cycle finishes. Uber API requests and signed report-ready callbacks remain in the connector; the worker collects completed exports and imports them through the same transactional services as the UI.
+
+Keep `automation.json` in the sibling private `kreaeats` directory, mode 0600. It contains `start_date` and an `entities` map whose values each contain the company-specific non-admin `user_id`. Service users need KreaEats read/import/reconcile and native customer/supplier invoice, bank and all-customer read permissions. They need no native financial write permissions. Company identity and permissions are rechecked on every invocation.
+
+New requests cover missing history up to the most recent complete Sunday after a three-day grace period. Existing report requests are collected first. Reviewed coverage, changed source hashes, ambiguous matches and unsupported refunds remain protected. Late native invoices and receipts are rechecked across retained evidence on every cycle. Status files expose pending work and failures; Docker health indicates operational errors. Reconciliation associates existing documents and never creates payments or marks invoices paid.

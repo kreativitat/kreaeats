@@ -106,7 +106,7 @@ try {
     sql('CREATE TABLE '.MAIN_DB_PREFIX.'extrafields LIKE '.$dolibarr_main_db_prefix.'extrafields');
     $created[]=MAIN_DB_PREFIX.'facture_extrafields';
     sql('CREATE TABLE '.MAIN_DB_PREFIX.'facture_extrafields (rowid int AUTO_INCREMENT PRIMARY KEY,fk_object int UNIQUE) ENGINE=InnoDB');
-    require_once dirname(__DIR__,2).'/dolizsynch/class/zsinvoiceproperties.class.php';
+    require_once dirname(__DIR__,2).'/kreaflow/class/zsinvoiceproperties.class.php';
     ZSInvoiceProperties::ensureExtraFields($db);
     ZSInvoiceProperties::ensureExtraFields($db);
     $extra = new ExtraFields($db);
@@ -448,6 +448,23 @@ try {
     check((int)$service->salesAnalytics('2027-05-01','2027-05-01','amount')['products'][0]['rowid']===3 && (int)$service->salesAnalytics('2027-05-01','2027-05-01','quantity')['products'][0]['rowid']===1,'Ranking switches between units and value');
     check(!$service->salesAnalytics('2027-05-02','2027-05-02')['products'],'Product ranking respects the requested date interval');
     check($service->salesAnalytics('2027-05-01','2027-05-01','amount DESC; DROP')['metric']==='amount','Product sort is whitelisted');
+    $feeSource=$bankSource;$feeSource['meta']['id']='auto-fee';$feeSource['meta']['start_date']='2027-06-01';$feeSource['meta']['end_date']='2027-06-07';$feeSource['rows'][0]['Order Date']='6/1/27';$feeSource['rows'][0]['Payout reference ID']='FEE-PAYOUT-567';
+    $service->import(1,$feeSource,$profile);$feeId=$service->settlements(0,0,'2027-06-01','2027-06-07')[0]['rowid'];
+    $feeAmount=KreaEatsReport::money(-(int)$service->settlement($feeId)['fees']);
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facture_fourn VALUES (701,77,'FEE-PAYOUT-567','','',".$feeAmount.",'2027-06-08',9,1,0,'EUR'),(702,42,'FEE-PAYOUT-567','','',".$feeAmount.",'2027-06-08',99,1,0,'EUR'),(703,42,'UNRELATED','','',".$feeAmount.",'2027-06-08',9,1,0,'EUR')");
+    check($service->automaticFees($feeId)===0,'Fee automation rejects foreign entity, wrong supplier and amount-only matches');
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facture_fourn VALUES (704,42,'FEE-PAYOUT-567','','',".$feeAmount.",'2027-06-08',9,1,0,'EUR'),(705,42,'FEE-PAYOUT-567','','',999,'2027-06-08',9,1,0,'EUR')");
+    check($service->automaticFees($feeId)===0,'Duplicate fee reference rejects even if only one amount matches');
+    sql('DELETE FROM '.MAIN_DB_PREFIX.'facture_fourn WHERE rowid=705');
+    rejects(fn()=>$other->automaticFees($feeId),'KreaEatsNotFound');
+    rejects(fn()=>$restrictedService->automaticFees($feeId),'KreaEatsForbidden');
+    $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.'facture_fourn ORDER BY rowid');$feeBefore=array();while($r=$db->fetch_array($q)){$feeBefore[]=$r;}
+    check($service->automaticFees($feeId)===1,'Unique exact supplier fee associated');
+    check($service->automaticFees($feeId)===0,'Repeated fee automation is idempotent');
+    $q=$db->query('SELECT * FROM '.MAIN_DB_PREFIX.'facture_fourn ORDER BY rowid');$feeAfter=array();while($r=$db->fetch_array($q)){$feeAfter[]=$r;}
+    check($feeBefore===$feeAfter,'Automatic fee match leaves native supplier invoices unchanged');
+    $feeLink=$service->links($feeId)[0];$service->unlink($feeId,$feeLink['rowid'],'Operator rejected fee link');
+    check($service->automaticFees($feeId)===0,'Removed fee association is never recreated');
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();
