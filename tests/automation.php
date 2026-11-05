@@ -33,4 +33,8 @@ $result=$a->run('2026-09-01','2026-09-07');
 syncCheck(!$result['errors'] && count($result['reviews'])>0 && $result['reviews'][0]['code']==='KreaEatsPayoutAlreadyImported');
 $s->importError='KreaEatsUnknownSchema';$result=$a->run('2026-09-01','2026-09-07');
 syncCheck(count($result['errors'])>0 && !$result['reviews']);
+$s->importError='';$c->meta['state']='unknown';$c->reports=array($c->meta);$requests=$c->requests;
+$result=$a->run('2026-09-01','2026-09-07');
+syncCheck(!$result['errors'] && $result['reviews'][0]['state']==='unknown' && $result['reviews'][0]['report']==='demo');
+syncCheck($c->requests===$requests);
 echo "Automation checks passed.\n";

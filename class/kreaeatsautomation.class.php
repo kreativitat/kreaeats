@@ -28,12 +28,12 @@ class KreaEatsAutomation
                 foreach ($reports as $report) {
                     if ($report['report_type'] !== 'PAYMENT_DETAILS_REPORT' || in_array($report['id'], $known, true)) { continue; }
                     if ($report['start_date'] < $start || $report['end_date'] > date('Y-m-d')) { continue; }
-                    try { $this->record($sync->collect($store['rowid'], $report['id'], false), $result); }
+                    try { $this->record($sync->collect($store['rowid'], $report['id'], false), $result, array('report'=>$report['id'])); }
                     catch (Throwable $e) { $this->reportFailure(array('operation'=>'collect', 'report'=>$report['id']), $e, $result); }
                 }
                 foreach ($sync->plan($store['rowid'], $start, $end) as $part) {
                     if ($part['state'] === 'preserved') { continue; }
-                    try { $this->record($sync->request($store['rowid'], $part['start'], $part['end']), $result); }
+                    try { $this->record($sync->request($store['rowid'], $part['start'], $part['end']), $result, array('start'=>$part['start'], 'end'=>$part['end'])); }
                     catch (Throwable $e) { $this->reportFailure(array('operation'=>'request', 'start'=>$part['start'], 'end'=>$part['end']), $e, $result); }
                 }
             } catch (Throwable $e) { $result['errors'][] = array('operation'=>'store', 'store'=>(int) $store['rowid'], 'code'=>$this->code($e)); }
@@ -59,12 +59,13 @@ class KreaEatsAutomation
         $result[$failure['code'] === 'KreaEatsPayoutAlreadyImported' ? 'reviews' : 'errors'][] = $failure;
     }
 
-    private function record(array $item, array &$result)
+    private function record(array $item, array &$result, array $context = array())
     {
-        if ($item['state'] === 'range') { foreach ($item['results'] as $part) { $this->record($part, $result); } return; }
+        if ($item['state'] === 'range') { foreach ($item['results'] as $part) { $this->record($part, $result, $context); } return; }
         if ($item['state'] === 'imported') { $result['imports']++; }
         elseif ($item['state'] === 'preserved') { $result['preserved']++; }
         elseif (in_array($item['state'], array('pending','requested','ready'), true)) { $result['pending']++; }
+        elseif ($item['state'] === 'unknown') { $result['reviews'][] = $context + array('operation'=>'report', 'code'=>'KreaEatsReportState', 'state'=>'unknown'); }
         else { $result['errors'][] = array('operation'=>'report', 'code'=>'KreaEatsReportState', 'state'=>$item['state']); }
         foreach (array('automatic_sales','automatic_bank') as $key) {
             if (!empty($item[$key]['failed']) || !empty($item[$key]['skipped'])) { $result['errors'][] = array('operation'=>$key, 'code'=>'KreaEatsMatchingIncomplete'); }

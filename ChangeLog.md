@@ -1,3 +1,8 @@
+## [1.19.5] - 2026-11-05
+
+### Fixed
+- Keep historical unknown provider outcomes in an explicit operator-review state with report/period context, without resending the uncertain request or reporting a successful import.
+
 ## [1.19.4] - 2026-11-05
 
 ### Fixed
