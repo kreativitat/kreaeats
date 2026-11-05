@@ -28,6 +28,15 @@ $bad=$row;$bad['Payout reference ID']='';$bad['Payout Date']='';$pending=$normal
 testPayment(KreaEatsReport::status($pending,array('sale'=>0,'fee'=>0,'bank'=>0))==='pending');
 $badcols=$cols;$badcols[0]='Renamed order';failPayment(fn()=>KreaEatsReport::normalize($badcols,array(),$map),'KreaEatsUnknownSchema');
 $reversed=array_reverse($row,true);testPayment(KreaEatsReport::normalize(array_keys($reversed),array($reversed),$map)[0]['net']===1235);
+$renamed = array();
+foreach ($row as $name=>$value) { $renamed[$name === 'Offers on items (excl. VAT)' ? 'Offers on items (excl. tax)' : $name] = $value; }
+$current = KreaEatsReport::normalize(array_keys($renamed), array($renamed), $map)[0];
+foreach (array('gross', 'fees', 'adjustments', 'net') as $field) { testPayment($current[$field] === $g[$field]); }
+testPayment($current['rows'][0]['raw'] === $renamed);
+$duplicate = $renamed; $duplicate['Offers on items (excl. VAT)'] = '0';
+failPayment(fn()=>KreaEatsReport::normalize(array_keys($duplicate), array($duplicate), $map), 'KreaEatsUnknownSchema');
+$unknown = $cols; $unknown[array_search('Offers on items (incl. VAT)', $unknown, true)] = 'Offers on items (incl. tax)';
+failPayment(fn()=>KreaEatsReport::normalize($unknown, array(), $map), 'KreaEatsUnknownSchema');
 $bad=$row;$bad['Total Order (incl VAT)']='-1.00';testPayment($normalize(array($bad))[0]['gross']===-100);
 $s=$g+array('evidence_json'=>json_encode($g['rows']),'review_note'=>'');$covered=array('sale'=>1520,'fee'=>360,'bank'=>1235);
 testPayment(KreaEatsReport::status($s,$covered)==='investigate');

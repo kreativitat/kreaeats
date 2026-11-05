@@ -1,3 +1,8 @@
+## [1.19.3] - 2026-11-05
+
+### Fixed
+- Accept Uber's observed “Offers on items (excl. tax)” CSV header as an explicit alias while preserving the original source and unchanged VAT-inclusive monetary calculations. Unknown and duplicate financial fields remain rejected.
+
 ## Unreleased
 
 ### Changed

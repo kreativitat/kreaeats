@@ -1,6 +1,6 @@
 # KreaEats
 
-A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.4.0**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.0.1.
+A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.19.3**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.
 
 ## Daily use
 
@@ -21,7 +21,7 @@ Empty completed exports are persisted as verified empty periods. Missing payout 
 
 Import replay is idempotent. A newer complete export may replace unreviewed exports whose periods it fully covers. Previous batches and source entries are retained; `kreaeats_batch.superseded_by` identifies their replacement. Existing active associations or review notes block replacement. Partial overlaps and the same payout split across disjoint reports are rejected with a review message. Prefer full weekly exports and refresh the same period, rather than importing partial days separately.
 
-User-requested refreshes reuse a deterministic request key within the same day. Uncertain requests are not blindly replayed. There is no background report schedule. Reports are limited to 30 days, one verified payment section and 10,000 rows.
+User-requested refreshes reuse a deterministic request key within the same day. Uncertain requests are not blindly replayed. The optional Compose worker provides unattended collection; the web interface does not install a schedule. Reports are limited to 30 days, one verified payment section and 10,000 rows.
 
 ## Setup and optional ZoneSoft references
 

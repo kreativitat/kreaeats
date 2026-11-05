@@ -92,8 +92,12 @@ class KreaEatsPayment
 
     public static function normalize(array $columns, array $rows, array $mapping)
     {
-        // Accept reordering and provider whitespace, but never guess renamed financial fields.
-        $names = array_map('trim', $columns);
+        // This observed provider rename leaves the VAT-inclusive accounting fields unchanged.
+        $aliases = array('Offers on items (excl. tax)' => 'Offers on items (excl. VAT)');
+        $names = array_map(static function ($column) use ($aliases) {
+            $name = trim($column);
+            return $aliases[$name] ?? $name;
+        }, $columns);
         if (($mapping['profile'] ?? '') !== self::PROFILE || count($names) !== count(array_unique($names)) || array_diff(self::COLUMNS, $names) || array_diff($names, self::COLUMNS) || count($rows) > 10000) {
             throw new RuntimeException('KreaEatsUnknownSchema');
         }
