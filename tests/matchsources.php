@@ -43,3 +43,42 @@ $projected[0]['_uid']=$r['_uid'];
 approxCheck(approxPlan(array($r),array($t),$projected)===approxPlan(array($r),array($t),$original));
 approxCheck(KreaEatsAutoMatch::sourceKey($projected[0])===KreaEatsAutoMatch::sourceKey($r));
 echo "5 source projection and bounded-memory checks passed. Peak: ".round(memory_get_peak_usage(true)/1048576)." MiB\n";
+
+class IndexedSourceDb extends SourceDb {
+    public $revision='a'; public $sourceQueries=0; public $versionQueries=0; public $changeDuringScan=false;
+    private $versionMode=false; private $versionRow=0;
+    public function query($sql) {
+        if (str_contains($sql,'b.source_hash')) {
+            if (!str_contains($sql,'s.entity=42') || !str_contains($sql,'b.entity=s.entity') || !str_contains($sql,'b.superseded_by=0')) { throw new RuntimeException('Unsafe version query'); }
+            $this->versionQueries++; $this->versionMode=true; $this->versionRow=0; return true;
+        }
+        $this->versionMode=false; $this->sourceQueries++; return parent::query($sql);
+    }
+    public function fetch_object($result) {
+        if ($this->versionMode) {
+            if (++$this->versionRow > $this->total) { return false; }
+            return (object) array('rowid'=>$this->versionRow,'fk_store'=>7,'source_hash'=>str_repeat($this->revision,64));
+        }
+        $row=parent::fetch_object($result);
+        if (!$row && $this->changeDuringScan) { $this->revision='c'; }
+        return $row;
+    }
+}
+$indexedDb=new IndexedSourceDb(); $indexedDb->total=2; $indexedDb->single=true;
+$index=KreaEatsMatchSources::index($indexedDb,42); $queries=$indexedDb->sourceQueries;
+approxCheck(count($index['rows'])===2 && $index['counts'][7][KreaEatsAutoMatch::sourceKey($r)]===2);
+$again=KreaEatsMatchSources::index($indexedDb,42,$index);
+approxCheck($again===$index && $indexedDb->sourceQueries===$queries);
+$indexedDb->revision='b'; $index=KreaEatsMatchSources::index($indexedDb,42,$index);
+approxCheck($indexedDb->sourceQueries>$queries && $index['version'][0][2]===str_repeat('b',64));
+$indexedDb->total=1; $index=KreaEatsMatchSources::index($indexedDb,42,$index);
+approxCheck(count($index['rows'])===1 && $index['counts'][7][KreaEatsAutoMatch::sourceKey($r)]===1);
+$otherDb=new IndexedSourceDb(); $otherDb->total=1; $otherDb->single=true; $otherDb->revision='b';
+$index=KreaEatsMatchSources::index($otherDb,42,$index);
+approxCheck($otherDb->sourceQueries>0);
+$otherDb->revision='a'; $otherDb->changeDuringScan=true;
+try { KreaEatsMatchSources::index($otherDb,42); throw new LogicException('Expected changed source rejection'); }
+catch (RuntimeException $e) { approxCheck($e->getMessage()==='KreaEatsReportChanged'); }
+try { KreaEatsMatchSources::index($otherDb,0); throw new LogicException('Expected company rejection'); }
+catch (RuntimeException $e) { approxCheck($e->getMessage()==='KreaEatsForbidden'); }
+echo "7 immutable source-index reuse and invalidation checks passed.\n";

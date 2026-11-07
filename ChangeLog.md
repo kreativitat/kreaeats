@@ -1,3 +1,10 @@
+## [1.19.7] - 2026-11-07
+
+### Fixed
+- Reuse compact immutable report evidence while rechecking active company source identities before every matching plan; invalidate after imports/replacements and reject a source change during collection.
+- Restrict approximate-match competition to dates reachable by the existing 90-minute rule, retaining adjacent-day midnight competition and company-wide strict order-code duplicate checks.
+- Keep candidate permissions, fresh association/availability checks, matching decisions, memory bounds and worker deadlines unchanged.
+
 ## [1.19.6] - 2026-11-07
 
 ### Fixed

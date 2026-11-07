@@ -21,6 +21,7 @@ class KreaEatsService
     private $uberField = null;
     private $settlementIndex = null;
     private $saleTimeField = null;
+    private $matchSourceIndex = null;
 
     public function __construct($db, $user, $entity)
     {
@@ -690,7 +691,7 @@ class KreaEatsService
         if ((int) $batch['superseded_by']) { throw new RuntimeException('KreaEatsArchivedReport'); }
         $evidence = json_decode($s['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
         $period = KreaEatsReport::movementPeriod($evidence, $batch['date_start'], $batch['date_end']);
-        $candidates = array(); $sourceCounts = array(); $allRows = array();
+        $candidates = array();
         $enabled = $this->usesUberCodes();
         $start = date('Y-m-d', strtotime($period['date_start'].' -1 day'));
         $end = date('Y-m-d', strtotime($period['date_end'].' +1 day'));
@@ -706,12 +707,15 @@ class KreaEatsService
         }
         // Competing Uber orders in any active payout of this company can claim the same native sale.
         require_once __DIR__.'/kreaeatsmatchsources.class.php';
-        foreach (KreaEatsMatchSources::read($this->db, $this->entity) as $source) {
-            $row = $source['row'];
-            $key = KreaEatsAutoMatch::sourceKey($row);
-            if ((int) $source['store'] === (int) $store['rowid'] && $key !== '' && (int) $row['gross'] !== 0) { $sourceCounts[$key] = ($sourceCounts[$key] ?? 0) + 1; }
-            if ((int) $row['gross'] > 0 && empty($row['difference'])) { $allRows[] = $row; }
-        }
+        $this->matchSourceIndex = KreaEatsMatchSources::index($this->db, $this->entity, $this->matchSourceIndex);
+        $sourceCounts = $this->matchSourceIndex['counts'][(int) $store['rowid']] ?? array();
+        // A 90-minute clock match can cross midnight, but cannot reach an order
+        // more than one day outside the invoice candidate date range.
+        $competitionStart = date('Y-m-d', strtotime($start.' -1 day'));
+        $competitionEnd = date('Y-m-d', strtotime($end.' +1 day'));
+        $allRows = array_values(array_filter($this->matchSourceIndex['rows'], static function ($row) use ($competitionStart, $competitionEnd) {
+            return $row['order_date'] >= $competitionStart && $row['order_date'] <= $competitionEnd;
+        }));
         foreach ($evidence as &$row) { $row['_uid'] = $id.':'.$row['source_row']; }
         unset($row);
         $links = $this->rows('SELECT kind,source_row,amount,active FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id);

@@ -6,9 +6,43 @@
  * or (at your option) any later version.
  */
 
+require_once __DIR__.'/kreaeatsautomatch.class.php';
+
 /** Bounded read-only source scan, preserving every active company competitor. */
 class KreaEatsMatchSources
 {
+    /** Reuse only compact immutable source facts; check active source identity each time. */
+    public static function index($db, $entity, $previous = null)
+    {
+        $context = array(spl_object_id($db), (int) $entity);
+        $version = self::version($db, $entity);
+        if ($previous !== null && $previous['context'] === $context && $previous['version'] === $version) {
+            return $previous;
+        }
+        $index = array('context'=>$context, 'version'=>$version, 'counts'=>array(), 'rows'=>array());
+        foreach (self::read($db, $entity) as $source) {
+            $row = $source['row']; $key = KreaEatsAutoMatch::sourceKey($row); $store = $source['store'];
+            if ($key !== '' && (int) $row['gross'] !== 0) {
+                $index['counts'][$store][$key] = ($index['counts'][$store][$key] ?? 0) + 1;
+            }
+            if ((int) $row['gross'] > 0 && empty($row['difference'])) { $index['rows'][] = $row; }
+        }
+        // Outside a transaction, fail visibly if an import changed during the scan.
+        if (self::version($db, $entity) !== $version) { throw new RuntimeException('KreaEatsReportChanged'); }
+        return $index;
+    }
+
+    private static function version($db, $entity)
+    {
+        if ((int) $entity < 1) { throw new RuntimeException('KreaEatsForbidden'); }
+        $result = $db->query('SELECT s.rowid,s.fk_store,b.source_hash FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.(int) $entity.' AND b.superseded_by=0 ORDER BY s.rowid');
+        if (!$result) { throw new RuntimeException('KreaEatsDatabaseError'); }
+        $version = array();
+        while ($row = $db->fetch_object($result)) { $version[] = array((int) $row->rowid, (int) $row->fk_store, $row->source_hash); }
+        $db->free($result);
+        return $version;
+    }
+
     public static function read($db, $entity)
     {
         if ((int) $entity < 1) { throw new RuntimeException('KreaEatsForbidden'); }
