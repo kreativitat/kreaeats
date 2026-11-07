@@ -303,16 +303,21 @@ class KreaEatsService
         if ($start !== '' && $end !== '' && $start > $end) { throw new RuntimeException('KreaEatsInvalidPeriod'); }
         if ($this->settlementIndex === null) {
             $index = array();
-            $result = $this->q('SELECT s.rowid,s.fk_store,s.payout_ref,s.gross,s.fees,s.adjustments,s.net,s.review_note,s.evidence_json,r.label,b.date_start,b.date_end, (SELECT COALESCE(SUM(l.amount),0) FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.kind=\'bank\' AND l.active=1) as bank FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity);
-            while ($row = $this->db->fetch_array($result)) {
+            $last = 0;
+            while (true) {
+                // Buffer one payout's raw evidence, even with a warm matching index.
+                $result = $this->q('SELECT s.rowid,s.fk_store,s.payout_ref,s.gross,s.fees,s.adjustments,s.net,s.review_note,s.evidence_json,r.label,b.date_start,b.date_end, (SELECT COALESCE(SUM(l.amount),0) FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.kind=\'bank\' AND l.active=1) as bank FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_store r ON r.rowid=s.fk_store AND r.entity=s.entity JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity.' AND s.rowid>'.$last.' ORDER BY s.rowid ASC LIMIT 1');
+                $row = $this->db->fetch_array($result);
+                $this->db->free($result);
+                if (!$row) { break; }
                 $row = array_filter($row, 'is_string', ARRAY_FILTER_USE_KEY);
+                $last = (int) $row['rowid'];
                 $evidence = json_decode($row['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
                 $period = KreaEatsReport::movementPeriod($evidence, $row['date_start'], $row['date_end']);
                 $row['_economics'] = KreaEatsProfitability::components($evidence);
-                unset($row['evidence_json']);
+                unset($row['evidence_json'], $evidence);
                 $index[] = array_replace($row, $period);
             }
-            $this->db->free($result);
             usort($index, static function ($a, $b) {
                 return strcmp($b['date_end'], $a['date_end']) ?: ((int) $b['rowid'] <=> (int) $a['rowid']);
             });
@@ -720,7 +725,17 @@ class KreaEatsService
         unset($row);
         $links = $this->rows('SELECT kind,source_row,amount,active FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id);
         $strict = KreaEatsAutoMatch::plan($evidence, $candidates, $links, $sourceCounts, $enabled);
-        return KreaEatsApproxMatch::plan($evidence, $candidates, $strict, $allRows, $enabled);
+        $plan = KreaEatsApproxMatch::plan($evidence, $candidates, $strict, $allRows, $enabled);
+        $allocated = 0; $ready = 0;
+        foreach ($links as $link) { if ($link['kind'] === 'sale' && (int) $link['active']) { $allocated += (int) $link['amount']; } }
+        foreach ($plan as $item) { if ($item['state'] === 'ready') { $ready += $item['amount']; } }
+        if ($allocated + $ready > (int) $s['gross']) {
+            // Refunds can make individually valid sales exceed the payout cap.
+            // Do not choose an arbitrary subset or weaken allocation limits.
+            foreach ($plan as &$item) { if ($item['state'] === 'ready') { $item['state'] = 'capacity'; } }
+            unset($item);
+        }
+        return $plan;
     }
 
     /** Optional original POS clock, never the invoice import/creation timestamp. */

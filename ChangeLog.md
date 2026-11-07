@@ -1,3 +1,10 @@
+## [1.19.8] - 2026-11-07
+
+### Fixed
+- Stream one payout at a time when constructing the movement-period index, preserving company ownership, date ordering and bank totals without buffering the complete historical CSV evidence in PHP memory.
+- Retain only computed period/economic facts in the reusable index and cover large-history pagination and memory bounds.
+- Mark sales plans for review when their ready total exceeds the remaining payout gross after refunds, rather than offering a bulk action that must roll back. Preserve all allocation caps and original amounts.
+
 ## [1.19.7] - 2026-11-07
 
 ### Fixed

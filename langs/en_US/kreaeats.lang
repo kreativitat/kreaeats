@@ -235,6 +235,7 @@ KreaEatsAutoNotfound=No eligible Dolibarr sale with this Uber code and date; che
 KreaEatsAutoAmount=Order code found, but the invoice total differs
 KreaEatsAutoUsed=Matching invoice is already associated with other evidence
 KreaEatsAutoManual=Partial, grouped or removed association: manual review required
+KreaEatsAutoCapacity=Ready sales exceed the payout's remaining gross total. Review refunds and existing associations before matching.
 KreaEatsAutoRefund=Negative sale or refund requires review
 KreaEatsBankAutoTitle=Automatic bank reconciliation
 KreaEatsBankAutoHelp=After each report import, the Uber payment is checked against receipts in this company's configured bank account. An automatic match requires the unique full payout reference, the exact amount and a bank date from the payout date through the following seven days. Import bank movements into Dolibarr first, then recheck here if they arrived later. This records an evidence link; it does not create a payment or change bank reconciliation marks.

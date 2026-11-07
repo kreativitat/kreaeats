@@ -499,6 +499,21 @@ try {
     rejects(fn()=>$service->import(1, $fragmentSource, $profile), 'KreaEatsPayoutAlreadyImported');
     $futureSource = $fragmentSource; $futureSource['rows'][0]['Order Date'] = '1/22/28';
     rejects(fn()=>$service->import(1, $futureSource, $profile), 'KreaEatsReportDateOutsidePeriod');
+    $capacitySource = $fragmentSource;
+    $capacitySource['meta']['id'] = 'capacity-refund'; $capacitySource['meta']['start_date'] = '2028-02-01'; $capacitySource['meta']['end_date'] = '2028-02-07';
+    $positive = array_fill_keys(KreaEatsPayment::COLUMNS, '0');
+    $positive = array_replace($positive, array('Order ID'=>'CAPACITY-ORDER','Workflow ID'=>'capacity-workflow','Store UUID'=>$uuid,'Currency Code'=>'EUR','Order Date'=>'2/1/28','Payout Date'=>'2/8/28','Payout reference ID'=>'CAPACITY-PAYOUT','Sales (incl. VAT)'=>'50.00','Total Order (incl VAT)'=>'50.00','Total payout'=>'50.00'));
+    $negative = array_replace($positive, array('Order ID'=>'CAPACITY-REFUND','Workflow ID'=>'capacity-refund-workflow','Order Status'=>'Refund','Sales (incl. VAT)'=>'0','Chargeback Amount (incl. VAT)'=>'-5.00','Total Order (incl VAT)'=>'-5.00','Total payout'=>'-5.00'));
+    $capacitySource['rows'] = array($positive,$negative);
+    $capacityBatch = $service->import(1,$capacitySource,$profile);
+    $capacityId = $service->settlements(0,0,'2028-02-01','2028-02-07')[0]['rowid'];
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facture VALUES (820,42,'CAPACITY-SALE','CAPACITY-ORDER','',50.00,'2028-02-01',8,1,0,'EUR')");
+    sql("INSERT INTO ".MAIN_DB_PREFIX."facture_extrafields (fk_object,zs_sale_properties) VALUES (820,'{\"store\":2,\"properties\":{\"74\":[\"CAPACITY-ORDER\"]}}')");
+    $sourceEnabled = true; $conf->global->KREAEATS_UBER_PROPERTY_ID = 74;
+    $capacityPlan = $service->automaticSalesPlan($capacityId);
+    check($capacityPlan[1]['state']==='capacity' && $capacityPlan[2]['state']==='refund','Refund-netted payout caps remain visible in the read-only sales plan');
+    check($service->automaticSales($capacityId)===0 && !$service->links($capacityId) && !$service->history($capacityId),'Over-capacity sales plans do not choose arbitrary partial matches or create failed bulk writes');
+    rejects(fn()=>$service->allocate($capacityId,'sale',820,5000,'Protected payout capacity',$hash('sale',820),1,bin2hex(random_bytes(16))),'KreaEatsOverAllocated');
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();

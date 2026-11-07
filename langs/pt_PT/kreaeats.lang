@@ -234,6 +234,7 @@ KreaEatsAutoNotfound=Sem venda elegível no Dolibarr com este código Uber e dat
 KreaEatsAutoAmount=Código do pedido encontrado, mas o total da fatura é diferente
 KreaEatsAutoUsed=A fatura correspondente já está associada a outros comprovativos
 KreaEatsAutoManual=Associação parcial, agrupada ou removida: requer revisão manual
+KreaEatsAutoCapacity=As vendas identificadas excedem o total bruto disponível desta transferência. Reveja os reembolsos e as associações existentes antes de conciliar.
 KreaEatsAutoRefund=Venda negativa ou reembolso a rever
 KreaEatsBankAutoTitle=Conciliação automática do banco
 KreaEatsBankAutoHelp=Após cada importação de relatórios, o pagamento Uber é comparado com os recebimentos da conta bancária configurada para esta empresa. A associação automática exige a referência completa e única da transferência, o montante exato e uma data bancária entre a data do pagamento e os sete dias seguintes. Importe primeiro os movimentos bancários no Dolibarr e volte a verificar aqui se chegaram mais tarde. Esta ação regista uma associação de comprovativos; não cria pagamentos nem altera as marcas de conciliação bancária.
