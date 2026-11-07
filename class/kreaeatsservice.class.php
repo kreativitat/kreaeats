@@ -205,7 +205,11 @@ class KreaEatsService
         $groups = KreaEatsReport::normalize($source['columns'], $source['rows'], $mapping);
         foreach ($groups as $group) {
             foreach ($group['rows'] as $row) {
-                if (!empty($row['order_date']) && ($row['order_date'] < $start || $row['order_date'] > $end)) { throw new RuntimeException('KreaEatsInvalidReport'); }
+                // Payment exports select financial activity, not original order dates.
+                // Late completions and refunds can refer to an earlier order.
+                if (!empty($row['order_date']) && ($row['order_date'] > $end || (!isset($mapping['profile']) && $row['order_date'] < $start))) {
+                    throw new RuntimeException('KreaEatsReportDateOutsidePeriod');
+                }
             }
         }
         if (strlen(json_encode($groups, JSON_THROW_ON_ERROR)) > 12000000) {
@@ -234,8 +238,15 @@ class KreaEatsService
             }
             $oldIds = array_map('intval', array_column($overlap, 'rowid'));
             foreach ($groups as $group) {
-                if ($group['payout_ref'] !== '' && $this->rows('SELECT s.rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity.' AND s.fk_store='.(int) $storeId.($oldIds ? ' AND s.fk_batch NOT IN ('.implode(',', $oldIds).')' : '').' AND s.payout_ref='.$this->str($group['payout_ref']))) {
-                    throw new RuntimeException('KreaEatsPayoutAlreadyImported');
+                if ($group['payout_ref'] === '') { continue; }
+                $fragments = $this->rows('SELECT s.rowid,s.evidence_json,s.review_note FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE b.superseded_by=0 AND s.entity='.$this->entity.' AND s.fk_store='.(int) $storeId.($oldIds ? ' AND s.fk_batch NOT IN ('.implode(',', $oldIds).')' : '').' AND s.payout_ref='.$this->str($group['payout_ref']).' FOR UPDATE');
+                foreach ($fragments as $fragment) {
+                    // Disjoint exports may split one payout. Keep both source batches
+                    // and original sale links; never change a reviewed/settled payout.
+                    if (!isset($mapping['profile']) || !empty($fragment['review_note']) || $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $fragment['rowid']." AND kind IN ('fee','bank') FOR UPDATE")) {
+                        throw new RuntimeException('KreaEatsPayoutAlreadyImported');
+                    }
+                    KreaEatsPayment::assertContinuation($group['rows'], json_decode($fragment['evidence_json'], true, 512, JSON_THROW_ON_ERROR));
                 }
             }
             $table = MAIN_DB_PREFIX.'kreaeats_batch';

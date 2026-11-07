@@ -163,7 +163,8 @@ class KreaEatsConnector
                 $columns = $page['columns'];
                 $total = $page['total_rows'];
             }
-            if (!is_int($total) || $total < 0 || $total > 10000 || $columns !== $page['columns'] || $total !== $page['total_rows'] || count($page['rows']) !== min(200, $total - count($rows))) {
+            if (is_int($total) && $total > 10000) { throw new RuntimeException('KreaEatsReportRowLimit'); }
+            if (!is_int($total) || $total < 0 || $columns !== $page['columns'] || $total !== $page['total_rows'] || count($page['rows']) !== min(200, $total - count($rows))) {
                 throw new RuntimeException('KreaEatsInvalidReport');
             }
             $rows = array_merge($rows, $page['rows']);

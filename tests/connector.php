@@ -67,6 +67,8 @@ try {
     fails(fn()=>$client->section('report-one','section-one','fixture-store'), 'KreaEatsReportChanged');
     $client->queue=$queue; $client->queue[2][1]['offset']=0;
     fails(fn()=>$client->section('report-one','section-one','fixture-store'), 'KreaEatsReportChanged');
+    $client->queue=$queue; $client->queue[1][1]['total_rows']=10001;
+    fails(fn()=>$client->section('report-one','section-one','fixture-store'), 'KreaEatsReportRowLimit');
     $client->queue=$queue; $client->queue[2][1]['rows']=array();
     fails(fn()=>$client->section('report-one','section-one','fixture-store'), 'KreaEatsInvalidReport');
     $client->queue=$queue; $client->queue[3][1]['entity']=43;

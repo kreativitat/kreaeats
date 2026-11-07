@@ -98,8 +98,22 @@ class KreaEatsPayment
             $name = trim($column);
             return $aliases[$name] ?? $name;
         }, $columns);
-        if (($mapping['profile'] ?? '') !== self::PROFILE || count($names) !== count(array_unique($names)) || array_diff(self::COLUMNS, $names) || array_diff($names, self::COLUMNS) || count($rows) > 10000) {
+        if (($mapping['profile'] ?? '') !== self::PROFILE || count($names) !== count(array_unique($names)) || array_diff(self::COLUMNS, $names) || array_diff($names, self::COLUMNS)) {
             throw new RuntimeException('KreaEatsUnknownSchema');
+        }
+        if (count($rows) > 10000) { throw new RuntimeException('KreaEatsReportRowLimit'); }
+        // Legacy adjustment-only rows omit currency. Require explicit EUR elsewhere
+        // in this same store-owned export; order rows must always declare currency.
+        $hasEur = false;
+        foreach ($rows as $raw) {
+            if (array_keys($raw) !== $columns || count(array_filter($raw, 'is_string')) !== count($raw)) {
+                throw new RuntimeException('KreaEatsInvalidReport');
+            }
+            $row = array_combine($names, array_values($raw));
+            if (trim($row['Store UUID']) !== ($mapping['store_uuid'] ?? '') || !in_array(trim($row['Currency Code']), array('', 'EUR'), true)) {
+                throw new RuntimeException('KreaEatsInvalidStore');
+            }
+            $hasEur = $hasEur || trim($row['Currency Code']) === 'EUR';
         }
         $groups = array();
         $seen = array();
@@ -108,10 +122,9 @@ class KreaEatsPayment
                 throw new RuntimeException('KreaEatsInvalidReport');
             }
             $row = array_combine($names, array_values($raw));
-            if (trim($row['Store UUID']) !== ($mapping['store_uuid'] ?? '') || trim($row['Currency Code']) !== 'EUR') {
-                throw new RuntimeException('KreaEatsInvalidStore');
-            }
-            $amount = static function ($name) use ($row) {
+            $emptyMarketing = $row['Marketing Adjustment (incl. VAT)'] === '' && trim($row['Order Status']) === 'Refund';
+            $amount = static function ($name) use ($row, $emptyMarketing) {
+                if ($name === 'Marketing Adjustment (incl. VAT)' && $emptyMarketing) { return 0; }
                 // Numeric fields must be present even when zero; empty is not zero.
                 return KreaEatsReport::cents($row[$name]);
             };
@@ -121,11 +134,6 @@ class KreaEatsPayment
             if (strlen($payout) > 190 || strlen($order) > 190 || preg_match('/[\x00-\x1f]/', $payout.$order.$workflow)) {
                 throw new RuntimeException('KreaEatsInvalidReport');
             }
-            $fingerprint = hash('sha256', json_encode($raw, JSON_THROW_ON_ERROR));
-            if (isset($seen[$fingerprint])) {
-                throw new RuntimeException('KreaEatsDuplicateRow');
-            }
-            $seen[$fingerprint] = true;
             $components = array();
             foreach (array('Sales (incl. VAT)', 'Offers on items (incl. VAT)', 'Chargeback Amount (incl. VAT)', 'Price Adjustments (incl. VAT)', 'Bag Fee', 'Marketplace Fee after discount (incl VAT)', 'Offer Redemption Fee', 'VAT On Offer Redemption Fee', 'Marketing Adjustment (incl. VAT)', 'Other payments (incl VAT)') as $name) {
                 $components[$name] = $amount($name);
@@ -143,6 +151,26 @@ class KreaEatsPayment
             // Additional provider components never disappear into a balancing plug.
             // A non-zero residual remains visible as a difference requiring investigation.
             $entry['difference'] = $entry['gross'] + $entry['fees'] + $entry['adjustments'] - $entry['net'];
+            // A blank optional marketing value is accepted only for an otherwise
+            // fully balanced refund, never as a balancing adjustment.
+            if ($emptyMarketing && ($entry['gross'] >= 0 || $entry['difference'] !== 0)) {
+                throw new RuntimeException('KreaEatsInvalidAmount');
+            }
+            $adjustment = $order === '' && $workflow === '' && trim($row['Other payments description']) !== ''
+                && $entry['gross'] === 0 && $entry['fees'] === 0;
+            foreach ($components as $name=>$value) {
+                if ($name !== 'Other payments (incl VAT)' && $value !== 0) { $adjustment = false; }
+            }
+            if (trim($row['Currency Code']) === '' && (!$hasEur || !$adjustment)) {
+                throw new RuntimeException('KreaEatsInvalidStore');
+            }
+            $fingerprint = hash('sha256', json_encode($raw, JSON_THROW_ON_ERROR));
+            // Repeated anonymous fee lines are separate provider movements. Retain
+            // their original positions and amounts; duplicate orders still fail.
+            if (isset($seen[$fingerprint]) && !$adjustment) {
+                throw new RuntimeException('KreaEatsDuplicateRow');
+            }
+            $seen[$fingerprint] = true;
             $key = hash('sha256', $payout);
             if (!isset($groups[$key])) {
                 $groups[$key] = array('payout_ref'=>$payout, 'gross'=>0, 'fees'=>0, 'adjustments'=>0, 'net'=>0, 'rows'=>array());
@@ -154,6 +182,32 @@ class KreaEatsPayment
             $groups[$key]['rows'][] = $entry;
         }
         return array_values($groups);
+    }
+
+    /** A payout can span exports. Reject repeated movements without merging evidence. */
+    public static function assertContinuation(array $incoming, array $existing)
+    {
+        $identities = array();
+        foreach ($existing as $entry) { $identities[self::movementIdentity($entry)] = true; }
+        foreach ($incoming as $entry) {
+            if (isset($identities[self::movementIdentity($entry)])) {
+                throw new RuntimeException('KreaEatsPayoutAlreadyImported');
+            }
+        }
+    }
+
+    private static function movementIdentity(array $entry)
+    {
+        if (($entry['profile'] ?? '') !== self::PROFILE || !isset($entry['raw'])) {
+            throw new RuntimeException('KreaEatsPayoutAlreadyImported');
+        }
+        if ($entry['order_ref'] !== '' || $entry['workflow_id'] !== '') {
+            // A changed amount/date does not turn the same order event into a new sale.
+            $identity = array($entry['order_ref'], $entry['workflow_id'], trim($entry['raw']['Order Status'] ?? ''));
+        } else {
+            $identity = array($entry['order_date'], $entry['payout_date'], $entry['gross'], $entry['fees'], $entry['adjustments'], $entry['net'], $entry['components'], trim($entry['raw']['Other payments description'] ?? ''));
+        }
+        return hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
     }
 
     private static function providerDate($value)

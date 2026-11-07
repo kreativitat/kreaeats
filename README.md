@@ -31,6 +31,10 @@ DoliZSynch 1.37.0+ preserves generic sale-property evidence in `facture_extrafie
 
 Set the PHP environment variable or entity-scoped constant `KREAEATS_CONFIG_FILE` to a mode-0600 JSON file outside the web root. Each entity has its own HTTPS connector URL and reporting token. An optional `loopback_port` supports an existing private SSH tunnel without disabling TLS certificate/hostname verification. Secrets are never exposed in settings, source or logs. The connector owns OAuth, report requests, callbacks and downloads; the module never reads the connector database directly.
 
+Historical payment exports retain provider row positions, raw strings and hashes. Legacy anonymous adjustments may omit currency only when the same store-owned export explicitly contains EUR rows; missing currency on an order is rejected. The optional blank marketing value observed on refunds is accepted only when the other explicit components balance a negative refund. Other unexplained residuals remain visible for investigation. Identical anonymous fee lines are retained individually; identical orders are rejected.
+
+An export period describes financial activity and can include an earlier original order date. Disjoint exports can contain distinct movements for the same payout. These remain separate source batches, preserving existing sale links. Repeated order events, reviewed payouts and payouts with bank/fee associations block continuation. Automatic bank and supplier-invoice matching requires one complete payout source and therefore rejects split payouts.
+
 ## Installation and upgrade
 
 Back up runtime files and the five module tables. Native activation loads `sql/llx_kreaeats.sql` and runs the idempotent `KreaEatsUpgrade::run()` migration. Version 1.4.0 adds only `kreaeats_batch.superseded_by` (default zero). MariaDB DDL is not transactional; the migration can be safely rerun. Existing evidence remains active. Native customer/supplier invoices and bank records are unchanged.

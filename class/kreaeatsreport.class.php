@@ -92,7 +92,8 @@ class KreaEatsReport
             require_once __DIR__.'/kreaeatspayment.class.php';
             return KreaEatsPayment::normalize($columns, $rows, $mapping);
         }
-        if (!$rows || count($rows) > 10000 || count(array_unique($columns)) !== count($columns)) {
+        if (count($rows) > 10000) { throw new RuntimeException('KreaEatsReportRowLimit'); }
+        if (!$rows || count(array_unique($columns)) !== count($columns)) {
             throw new RuntimeException('KreaEatsInvalidReport');
         }
         foreach (array('order', 'payout', 'gross', 'fees', 'adjustments', 'net') as $key) {

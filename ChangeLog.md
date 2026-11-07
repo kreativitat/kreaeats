@@ -1,3 +1,12 @@
+## [1.19.6] - 2026-11-07
+
+### Fixed
+- Import historical adjustment rows with blank currency only within a verified store export containing explicit EUR evidence; keep unexplained source differences visible.
+- Accept the observed empty optional marketing field only on balanced negative refunds, retaining the original value, and preserve repeated anonymous fee movements without deduplicating sales.
+- Preserve earlier original order dates on late payment/refund activity instead of rejecting the whole export.
+- Import distinct movements when a payout spans disjoint exports, retaining source batches and sale associations. Reject repeated order events, reviewed payouts and existing bank/fee associations; whole-payout matching remains blocked for fragments.
+- Distinguish the row limit from invalid structure and unsupported movement dates in English and European Portuguese errors.
+
 ## [1.19.5] - 2026-11-05
 
 ### Fixed
