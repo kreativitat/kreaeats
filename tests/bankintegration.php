@@ -139,6 +139,25 @@ $db = new IntegrationDb(); $user = new IntegrationUser(); $bridge = new KreaEats
 $payout = $bridge->payout(20);
 integrationCheck($payout['eligible'] && $payout['source_count'] === 1 && $payout['window'] === array('start'=>'2026-09-08','end'=>'2026-09-15'), 'Complete payout retains date and provenance');
 integrationCheck($payout['supplier']['entity'] === '77', 'Explicit native third-party sharing permits the configured supplier');
+integrationCheck(!isset($payout['settlement']['evidence_json'])
+    && $payout['settlement']['evidence_hash'] === hash('sha256', $db->settlement['evidence_json']), 'Review retains an exact evidence digest instead of raw provider rows');
+integrationCheck(!isset($payout['batch']['mapping_json'])
+    && $payout['batch']['mapping_hash'] === hash('sha256', $db->batch['mapping_json']), 'Mapping payload is replaced by its exact digest');
+$originalEvidence = $db->settlement['evidence_json'];
+$db->settlement['evidence_json'] .= ' ';
+integrationCheck($bridge->payout(20)['snapshot_hash'] !== $payout['snapshot_hash'], 'An evidence byte change invalidates approval even when all totals and decoded facts are unchanged');
+$largeEvidence = json_decode($originalEvidence, true);
+$largeEvidence[0]['raw']['Other payments description'] = str_repeat('x', 1024 * 1024);
+$db->settlement['evidence_json'] = json_encode($largeEvidence);
+$largePayout = $bridge->payout(20);
+integrationCheck($largePayout['eligible'] && strlen(json_encode($largePayout)) < 8000
+    && $largePayout['settlement']['evidence_hash'] === hash('sha256', $db->settlement['evidence_json']), 'A large source export produces a compact review while retaining exact source identity');
+$db->candidateCount = 2;
+integrationCheck(strlen(json_encode($bridge->findPayouts(101, 1235, '2026-09-09'))) < 16000, 'Advice buffers compact facts across payout candidates');
+$db->candidateCount = 1; $db->settlement['evidence_json'] = $originalEvidence; unset($largeEvidence, $largePayout);
+$originalMapping = $db->batch['mapping_json']; $db->batch['mapping_json'] .= ' ';
+integrationCheck($bridge->payout(20)['snapshot_hash'] !== $payout['snapshot_hash'], 'Every mapping byte remains bound after compaction');
+$db->batch['mapping_json'] = $originalMapping;
 $db->supplierEntity = 88; integrationReject(fn()=>$bridge->payout(20), 'KreaEatsInvalidStore'); $db->supplierEntity = 77;
 integrationCheck(count($bridge->findPayouts(101, 1235, '2026-09-09')) === 1, 'Exact net advice accepts generic native labels');
 integrationCheck(!$bridge->findPayouts(101, 1235, '2026-09-16'), 'Advice rejects dates outside provider window');
@@ -148,8 +167,16 @@ $db->sources[] = $db->sources[0]; integrationCheck(!$bridge->payout(20)['eligibl
 $db->batch['superseded_by'] = '11'; integrationCheck($bridge->payout(20)['reason'] === 'archived', 'Archived export cannot be selected'); $db->batch['superseded_by'] = '0';
 $db->settlement['net'] = '1234'; integrationCheck($bridge->payout(20)['reason'] === 'source', 'Stored totals must equal immutable source rows'); $db->settlement['net'] = '1235';
 $db->settlement['review_note'] = 'New reviewed facts'; integrationCheck($bridge->payout(20)['snapshot_hash'] !== $payout['snapshot_hash'], 'Review note changes fingerprint'); $db->settlement['review_note'] = '';
-$db->links[] = array('rowid'=>'91','kind'=>'fee','active'=>'0','snapshot_json'=>'{}');
-integrationCheck($bridge->payout(20)['snapshot_hash'] !== $payout['snapshot_hash'], 'Inactive fee history participates in fingerprint'); $db->links = array();
+$db->links[] = array('rowid'=>'91','kind'=>'fee','active'=>'0','snapshot_json'=>'{}','reason'=>str_repeat('Historical review ', 1000));
+$withHistory = $bridge->payout(20);
+integrationCheck($withHistory['snapshot_hash'] !== $payout['snapshot_hash'], 'Inactive fee history participates in fingerprint');
+integrationCheck(!array_key_exists('snapshot_json', $withHistory['links'][0]) && !array_key_exists('reason', $withHistory['links'][0])
+    && $withHistory['links'][0]['snapshot_hash'] === hash('sha256', '{}')
+    && $withHistory['links'][0]['reason_hash'] === hash('sha256', $db->links[0]['reason']), 'Retained link payloads use exact digests without duplicating historical text');
+$db->links[0]['snapshot_json'] = '{} ';
+integrationCheck($bridge->payout(20)['snapshot_hash'] !== $withHistory['snapshot_hash'], 'A removed link snapshot change still invalidates approval');
+$db->links[0]['snapshot_json'] = '{}'; $db->links[0]['reason'] .= 'changed';
+integrationCheck($bridge->payout(20)['snapshot_hash'] !== $withHistory['snapshot_hash'], 'A removed link reason change still invalidates approval'); $db->links = array();
 $db->links[] = array('rowid'=>'92','kind'=>'bank','active'=>'0','snapshot_json'=>'{}');
 $removed = $bridge->payout(20);
 integrationCheck($removed['reason'] === 'bank_history', 'Removed association cannot be recreated');

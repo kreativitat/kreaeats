@@ -17,7 +17,8 @@ and direct ownership are independently rechecked.
   existing payout-day-through-seven-day window. Ambiguity remains manual.
 - `payout(settlementId, lock=false)` returns settlement, store, supplier, batch,
   source identities, summary, date window, all retained links, eligibility/reason
-  and `snapshot_hash`. Source totals and versioned payment-profile provenance must
+  and `snapshot_hash`. Large evidence/mapping JSON and historical link text are
+  represented by byte-exact digests; raw payloads remain in storage. Source totals and versioned payment-profile provenance must
   remain valid; fragmented/superseded sources and any previous bank association,
   including a removed link, are ineligible.
 - `associate(settlementId, nativeBankId, expectedSnapshotHash)` requires a native

@@ -87,6 +87,7 @@ class KreaEatsBankIntegration
         $initial = $this->service->settlement($settlementId);
         // Imports and KreaEats automatic associations take the store before the payout.
         $store = $this->service->store($initial['fk_store'], $lock);
+        unset($initial);
         $this->service->receivingAccount($store['fk_account']);
         $settlement = $this->service->settlement($settlementId, $lock);
         if ((int) $settlement['fk_store'] !== (int) $store['rowid']) { throw new RuntimeException('KreaEatsTargetChanged'); }
@@ -122,11 +123,31 @@ class KreaEatsBankIntegration
         foreach ($links as $link) {
             if ($link['kind'] === 'bank') { $reason = 'bank_history'; break; }
         }
+        // Reviews may be retained in a session. Keep the provider's large raw export
+        // in storage and bind its exact bytes instead of copying it per candidate.
+        $settlement = $this->digestFields($settlement, array('evidence_json'=>'evidence_hash'));
+        $batch[0] = $this->digestFields($batch[0], array('mapping_json'=>'mapping_hash'));
+        foreach ($links as &$link) {
+            $link = $this->digestFields($link, array('snapshot_json'=>'snapshot_hash', 'reason'=>'reason_hash'));
+        }
+        unset($link);
         $snapshot = array('settlement'=>$settlement, 'store'=>$store, 'supplier'=>$suppliers[0], 'batch'=>$batch[0], 'links'=>$links,
             'summary'=>$summary, 'window'=>$window, 'sources'=>$sources, 'source_count'=>count($sources),
             'eligible'=>$reason === '', 'reason'=>$reason);
         $snapshot['snapshot_hash'] = hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
         return $snapshot;
+    }
+
+    /** Required text columns retain byte-exact change detection without their payload. */
+    private function digestFields(array $row, array $fields)
+    {
+        foreach ($fields as $field=>$digest) {
+            if (!array_key_exists($field, $row)) { continue; }
+            if (!is_string($row[$field])) { throw new RuntimeException('KreaEatsBankPayoutUnavailable'); }
+            $row[$digest] = hash('sha256', $row[$field]);
+            unset($row[$field]);
+        }
+        return $row;
     }
 
     private function sourceValid(array $settlement, array $store, array $batch)
