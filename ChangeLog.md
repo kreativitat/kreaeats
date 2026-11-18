@@ -1,3 +1,9 @@
+## [1.20.0] - 2026-11-18
+
+### Added
+- Expose reviewed bank integration snapshots for complete company-owned payouts, preserving source hashes, supplier ownership, review notes and every retained association.
+- Delegate exact bank association to the existing service inside the caller's native transaction. Reject changed, fragmented, superseded or previously bank-associated payouts; preserve invoice/payment and worker behavior.
+
 ## [1.19.8] - 2026-11-07
 
 ### Fixed

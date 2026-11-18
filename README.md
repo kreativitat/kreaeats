@@ -1,6 +1,6 @@
 # KreaEats
 
-A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.19.5**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.
+A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.20.0**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.
 
 ## Daily use
 
@@ -10,6 +10,13 @@ A current-company Uber Eats reconciliation workspace under **Billing → KreaEat
 4. Use **Orders and adjustments** for individual-order matching. A configured DoliZSynch property improves identification; it is optional. Review notes record explanations. Original source entries and history remain available in disclosures.
 
 Associations record reconciliation evidence. They never create payments, mark invoices paid, alter native bank reconciliation flags or post accounting entries. A grouped sales allocation is not proof that every order was matched individually.
+
+Optional KreaBank 1.21.0 integration connects a reviewed payout to the receiving
+bank leg of a native clearing-account transfer. `KreaEatsBankIntegration` supplies
+exact immutable payout snapshots and delegates association to the existing
+service within KreaBank's outer transaction. KreaBank owns transfer execution and
+bank reconciliation; KreaEats continues to own evidence associations. See
+[the bank integration contract](docs/BANK_INTEGRATION.md).
 
 ## Payment interpretation
 

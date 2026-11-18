@@ -1,5 +1,12 @@
 # KreaEats maintainer instructions
 
+- `KreaEatsBankIntegration` exposes owned, exact payout snapshots to reviewed
+  KreaBank settlements. Bank association delegates to the existing service only
+  inside a caller-owned native transaction; any error must abort that outer
+  transaction. Preserve all historical associations and keep native financial
+  execution in KreaBank. See `docs/BANK_INTEGRATION.md`; the pure contract suite is
+  `php tests/bankintegration.php`.
+
 - Dolibarr reconciliation module, PHP 8.1+, Dolibarr 23+; preserve native permissions, Multicompany ownership, current-company scope and integer-cent arithmetic. Current source roots are `class/`, `lib/`, page controllers and `scripts/`.
 - The connector repository `kreativitat/ubereats-connector` owns OAuth, signed provider callbacks, raw reports and the separate Compose worker. This module owns immutable imported evidence and audited associations. KreaFlow owns POS property extraction under `custom/kreaflow`; technical `dolizsynch` identifiers remain compatible.
 - `scripts/automation.php` is CLI-only and accepts only configured entities through a dedicated forced-command SSH key. Recheck company-specific non-admin service users and native read/evidence permissions on each invocation. Never create native payments or mark invoices paid during report recovery.
