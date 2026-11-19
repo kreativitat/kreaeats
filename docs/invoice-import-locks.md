@@ -29,3 +29,20 @@ uncommitted associations roll back; committed source, associations and native
 financial records remain intact. Restart the existing worker after source
 readback and invoice recovery verification. No scheduler or schema migration is
 required, and native financial writes remain outside KreaEats.
+
+Production acceptance on 19 November 2026: commit `75f3bb2` was selectively
+applied to erp.example.com, preserving independent runtime changes. The resulting
+service SHA-256 is
+`009b0596ff09f0e4058cf0c88678e163c44a8e880546e695742379aba98bffec`;
+production PHP 8.1.34 parsing passed. Two verified orphaned automation PHP
+processes were stopped after the original Docker worker was paused. Invoice
+inserts then succeeded, and the final KreaFlow recent-invoice audit passed.
+Runtime and financial evidence are retained privately under the shared
+`invoice-sync-recovery-20261119` backup directory on the finance host.
+
+The same `kreaeats-automation` container/image was restarted after the 18 native
+invoice jobs were restored. Automation acceptance remains incomplete: its
+finance-host SSH transport times out and the worker reports
+`transport_or_invalid_response`. No access controls or transport configuration
+were changed. Verify a complete healthy worker cycle when that connection is
+restored; do not infer success from the container's running state.
