@@ -16,3 +16,5 @@
 - Historical imports retain original order dates and anonymous adjustment row multiplicity. Allow payout continuation only across disjoint exports with distinct events and no reviewed or bank/fee-associated source; never merge or overwrite retained evidence. Bank/fee automation must reject fragmented payouts.
 - Before runtime changes, back up affected files and evidence, verify deployed hashes, preserve service permissions, then verify four-company cycle results, report coverage and duplicate-free readback. Source push is separate from deployment; rollback stops only this worker and restores the affected runtime files without deleting evidence.
 - Work on verified GitHub `main`; stage only task-related changes. Track sanitized maintainer instructions, changelog and reproducibility documentation. Preserve existing GPL-3.0-or-later licensing and upstream notices.
+
+- Candidate discovery must never lock invoice ranges. Lock only exact selected targets and POS timestamps during allocation, preserving snapshot/capacity checks. See docs/invoice-import-locks.md and the two-connection lock regression.

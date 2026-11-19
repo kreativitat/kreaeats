@@ -576,7 +576,9 @@ class KreaEatsService
             $offset = max(0, (int) ($filters['offset'] ?? 0));
         }
         if ($countOnly) { return (int) $this->rows('SELECT COUNT(*) as total FROM ('.$sql.$where.') eligible')[0]['total']; }
-        $rows = $this->rows($sql.$where.' ORDER BY '.$order.$this->db->plimit($filters ? 51 : 50, $offset).($lock ? ' FOR UPDATE' : ''));
+        // Discovery must not lock invoice ranges or gaps used by other importers.
+        // Execution rechecks and locks only its selected target in allocateLocked().
+        $rows = $this->rows($sql.$where.' ORDER BY '.$order.$this->db->plimit($filters ? 51 : 50, $offset).($lock && $targetId > 0 ? ' FOR UPDATE' : ''));
         foreach ($rows as &$row) {
             if (array_key_exists('source_properties', $row)) {
                 $row['uber_codes'] = KreaEatsReport::selectedCodes($row['source_properties'], getDolGlobalInt('KREAEATS_UBER_PROPERTY_ID'), (int) ($conf->global->ZS_API_STORE ?? 0));
@@ -701,8 +703,8 @@ class KreaEatsService
         $start = date('Y-m-d', strtotime($period['date_start'].' -1 day'));
         $end = date('Y-m-d', strtotime($period['date_end'].' +1 day'));
         for ($offset = 0; ; $offset += 50) {
-            $page = $this->candidates('sale', $store, '', 0, $lock, array('start'=>$start, 'end'=>$end, 'offset'=>$offset));
-            $times = $this->saleTimes(array_column(array_slice($page, 0, 50), 'rowid'), $lock);
+            $page = $this->candidates('sale', $store, '', 0, false, array('start'=>$start, 'end'=>$end, 'offset'=>$offset));
+            $times = $this->saleTimes(array_column(array_slice($page, 0, 50), 'rowid'), false);
             foreach (array_slice($page, 0, 50) as $candidate) {
                 $candidate['available'] = $this->availableAmount('sale', $candidate['rowid'], $candidate['amount']);
                 $candidate['sale_time'] = $times[$candidate['rowid']] ?? '';

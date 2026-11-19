@@ -1,3 +1,8 @@
+## Unreleased
+
+### Fixed
+- Keep automatic candidate discovery nonlocking so reconciliation cannot block new invoice imports; retain exact selected-record locks and changed-target checks.
+
 ## [1.20.0] - 2026-11-18
 
 ### Added
