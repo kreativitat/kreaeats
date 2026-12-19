@@ -22,6 +22,8 @@ bank reconciliation; KreaEats continues to own evidence associations. See
 
 The versioned EUR profile recognizes the verified Uber payment-detail headers automatically. It combines the marketplace commission, promotion redemption fee and its VAT into charges; marketing contributions and other payments remain separate adjustments. All arithmetic uses integer cents. Unknown schemas, currencies, store ownership or invalid numeric fields fail closed. Residual differences remain visible; they are never used as balancing adjustments. Nonstandard other payments require a review note for a fully matched payout.
 
+The optional `Financing Payments` column requires an explicit zero on every row. Blank, malformed or nonzero amounts block the entire import. Original strings remain in evidence and zero formatting cannot distinguish duplicate orders.
+
 Empty completed exports are persisted as verified empty periods. Missing payout references mean awaiting settlement, not overdue. Signed refunds remain visible and flagged for investigation; matching negative credit-note/refund documents is not implemented.
 
 ## Report revisions and integrity

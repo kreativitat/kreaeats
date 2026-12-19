@@ -10,6 +10,7 @@
 class KreaEatsPayment
 {
     const PROFILE = 'uber-payment-eur-v1';
+    private const FINANCING = 'Financing Payments';
     const COLUMNS = array(
         'Order ID',
         'Workflow ID',
@@ -98,7 +99,8 @@ class KreaEatsPayment
             $name = trim($column);
             return $aliases[$name] ?? $name;
         }, $columns);
-        if (($mapping['profile'] ?? '') !== self::PROFILE || count($names) !== count(array_unique($names)) || array_diff(self::COLUMNS, $names) || array_diff($names, self::COLUMNS)) {
+        if (($mapping['profile'] ?? '') !== self::PROFILE || count($names) !== count(array_unique($names))
+            || array_diff(self::COLUMNS, $names) || array_diff($names, self::COLUMNS, array(self::FINANCING))) {
             throw new RuntimeException('KreaEatsUnknownSchema');
         }
         if (count($rows) > 10000) { throw new RuntimeException('KreaEatsReportRowLimit'); }
@@ -112,6 +114,10 @@ class KreaEatsPayment
             $row = array_combine($names, array_values($raw));
             if (trim($row['Store UUID']) !== ($mapping['store_uuid'] ?? '') || !in_array(trim($row['Currency Code']), array('', 'EUR'), true)) {
                 throw new RuntimeException('KreaEatsInvalidStore');
+            }
+            // This profile has no financing allocation. Never infer zero or offset a payout.
+            if (isset($row[self::FINANCING]) && KreaEatsReport::cents($row[self::FINANCING]) !== 0) {
+                throw new RuntimeException('KreaEatsUnknownSchema');
             }
             $hasEur = $hasEur || trim($row['Currency Code']) === 'EUR';
         }
@@ -164,7 +170,9 @@ class KreaEatsPayment
             if (trim($row['Currency Code']) === '' && (!$hasEur || !$adjustment)) {
                 throw new RuntimeException('KreaEatsInvalidStore');
             }
-            $fingerprint = hash('sha256', json_encode($raw, JSON_THROW_ON_ERROR));
+            // Formatting of a verified zero must not distinguish duplicate orders.
+            unset($row[self::FINANCING]);
+            $fingerprint = hash('sha256', json_encode($row, JSON_THROW_ON_ERROR));
             // Repeated anonymous fee lines are separate provider movements. Retain
             // their original positions and amounts; duplicate orders still fail.
             if (isset($seen[$fingerprint]) && !$adjustment) {

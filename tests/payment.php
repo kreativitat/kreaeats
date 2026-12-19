@@ -33,6 +33,31 @@ foreach ($row as $name=>$value) { $renamed[$name === 'Offers on items (excl. VAT
 $current = KreaEatsReport::normalize(array_keys($renamed), array($renamed), $map)[0];
 foreach (array('gross', 'fees', 'adjustments', 'net') as $field) { testPayment($current[$field] === $g[$field]); }
 testPayment($current['rows'][0]['raw'] === $renamed);
+// The optional financing column must be an explicit zero on every movement.
+$financed = array();
+foreach ($renamed as $name=>$value) {
+    $financed[$name] = $value;
+    if ($name === 'Container Deposit Fee') { $financed['Financing Payments'] = '0.00'; }
+}
+$withFinancing = fn($rows)=>KreaEatsReport::normalize(array_keys($financed), $rows, $map);
+$expected = $g;
+$expected['rows'][0]['raw'] = $financed;
+testPayment($withFinancing(array($financed)) === array($expected));
+testPayment($withFinancing(array()) === array());
+$zero = array_replace($financed, array('Financing Payments'=>'0'));
+failPayment(fn()=>$withFinancing(array($financed, $zero)), 'KreaEatsDuplicateRow');
+foreach (array('0.01', '-0.01', '', '0.001', '0x00') as $value) {
+    $second = array_replace($financed, array('Order ID'=>'SECOND', 'Workflow ID'=>'workflow-2', 'Financing Payments'=>$value));
+    $error = in_array($value, array('0.01', '-0.01'), true) ? 'KreaEatsUnknownSchema' : 'KreaEatsInvalidAmount';
+    failPayment(fn()=>$withFinancing(array($financed, $second)), $error);
+}
+$foreign = array_replace($financed, array('Store UUID'=>'foreign'));
+failPayment(fn()=>$withFinancing(array($foreign)), 'KreaEatsInvalidStore');
+$missing = $financed;
+unset($missing['Total payout']);
+foreach (array($missing, $financed + array(' Financing Payments '=>'0'), $financed + array('Unknown'=>'0')) as $bad) {
+    failPayment(fn()=>KreaEatsReport::normalize(array_keys($bad), array($bad), $map), 'KreaEatsUnknownSchema');
+}
 $duplicate = $renamed; $duplicate['Offers on items (excl. VAT)'] = '0';
 failPayment(fn()=>KreaEatsReport::normalize(array_keys($duplicate), array($duplicate), $map), 'KreaEatsUnknownSchema');
 $unknown = $cols; $unknown[array_search('Offers on items (incl. VAT)', $unknown, true)] = 'Offers on items (incl. tax)';
@@ -62,6 +87,11 @@ $wrongCurrency = $legacy; $wrongCurrency['Currency Code'] = 'USD';
 failPayment(fn()=>$normalize(array($row, $wrongCurrency)), 'KreaEatsInvalidStore');
 $g = $normalize(array($row, $legacy, $legacy))[0];
 testPayment(count($g['rows']) === 3 && $g['adjustments'] === -900 && $g['rows'][2]['source_row'] === 3);
+$extended = $legacy + array('Financing Payments'=>'0.00');
+$extendedRows = array($row + array('Financing Payments'=>'0'), $extended, $extended);
+$repeated = KreaEatsReport::normalize(array_keys($extended), $extendedRows, $map)[0];
+testPayment(count($repeated['rows']) === 3 && $repeated['adjustments'] === -900 && $repeated['rows'][2]['source_row'] === 3);
+failPayment(fn()=>KreaEatsPayment::assertContinuation(array($repeated['rows'][1]), array($g['rows'][1])), 'KreaEatsPayoutAlreadyImported');
 $unexplained = $legacy; $unexplained['Other payments (incl VAT)'] = '0'; $unexplained['Total payout'] = '-0.01';
 testPayment($normalize(array($row, $unexplained))[0]['rows'][1]['difference'] === 1);
 $refund = array_replace($legacy, array('Order ID'=>'REFUND-DEMO', 'Workflow ID'=>'refund-workflow', 'Currency Code'=>'EUR', 'Order Status'=>'Refund', 'Marketing Adjustment (incl. VAT)'=>'', 'Other payments (incl VAT)'=>'0', 'Total Order (incl VAT)'=>'-5.00', 'Chargeback Amount (incl. VAT)'=>'-5.00', 'Total payout'=>'-5.00'));
