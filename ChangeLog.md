@@ -1,5 +1,8 @@
 ## Unreleased
 
+### Added
+- Expose current-company sales, refunds, independent adjustments and scoped invoice lines through the protected KreaEats API. Track reviewed dispute revisions locally and preserve their source reports. Load the new dispute table before resuming imports. See [the KreaMCP contract](docs/KREAMCP.md).
+
 ### Fixed
 - Accept the optional Uber `Financing Payments` column only when every amount is explicitly zero. Preserve raw evidence, payout totals and duplicate detection.
 - Keep automatic candidate discovery nonlocking so reconciliation cannot block new invoice imports; retain exact selected-record locks and changed-target checks.

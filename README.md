@@ -28,7 +28,7 @@ Empty completed exports are persisted as verified empty periods. Missing payout 
 
 ## Report revisions and integrity
 
-Import replay is idempotent. A newer complete export may replace unreviewed exports whose periods it fully covers. Previous batches and source entries are retained; `kreaeats_batch.superseded_by` identifies their replacement. Existing active associations or review notes block replacement. Partial overlaps and the same payout split across disjoint reports are rejected with a review message. Prefer full weekly exports and refresh the same period, rather than importing partial days separately.
+Import replay is idempotent. A newer complete export may replace unreviewed exports whose periods it fully covers. Previous batches and source entries are retained; `kreaeats_batch.superseded_by` identifies their replacement. Existing active associations, review notes or dispute records block replacement. Partial overlaps and the same payout split across disjoint reports are rejected with a review message. Prefer full weekly exports and refresh the same period, rather than importing partial days separately.
 
 User-requested refreshes reuse a deterministic request key within the same day. Uncertain requests are not blindly replayed. The optional Compose worker provides unattended collection; the web interface does not install a schedule. Reports are limited to 30 days, one verified payment section and 10,000 rows.
 
@@ -44,11 +44,15 @@ Historical payment exports retain provider row positions, raw strings and hashes
 
 An export period describes financial activity and can include an earlier original order date. Disjoint exports can contain distinct movements for the same payout. These remain separate source batches, preserving existing sale links. Repeated order events, reviewed payouts and payouts with bank/fee associations block continuation. Automatic bank and supplier-invoice matching requires one complete payout source and therefore rejects split payouts.
 
+## KreaMCP
+
+The [company-scoped REST contract](docs/KREAMCP.md) exposes sales, refund and adjustment evidence, linked invoices and confirmed local dispute history. Apply the additive dispute table before enabling the companion tools. Disputes are submitted separately in Uber Eats Manager.
+
 ## Installation and upgrade
 
-Back up runtime files and the five module tables. Native activation loads `sql/llx_kreaeats.sql` and runs the idempotent `KreaEatsUpgrade::run()` migration. Version 1.4.0 adds only `kreaeats_batch.superseded_by` (default zero). MariaDB DDL is not transactional; the migration can be safely rerun. Existing evidence remains active. Native customer/supplier invoices and bank records are unchanged.
+Back up runtime files and all existing module tables. Native activation loads `sql/llx_kreaeats.sql` and runs the idempotent `KreaEatsUpgrade::run()` migration. Version 1.4.0 adds only `kreaeats_batch.superseded_by` (default zero). MariaDB DDL is not transactional; the migration can be safely rerun. Existing evidence remains active. Native customer/supplier invoices and bank records are unchanged.
 
-All five module tables are entity-scoped. Bank entries inherit ownership through the configured bank account; invoice properties inherit the invoice entity. Shared suppliers use the native Multicompany rules, while invoices remain current-company. External users are denied. Module read/import/reconcile rights and native invoice/bank read permissions are enforced. POST actions require native CSRF tokens. Allocation transactions retain target locks, immutable snapshots, source-row limits, capacity checks and idempotency keys.
+All six module tables are entity-scoped. Bank entries inherit ownership through the configured bank account; invoice properties inherit the invoice entity. Shared suppliers use the native Multicompany rules, while invoices remain current-company. External users are denied. Module read/import/reconcile rights and native invoice/bank read permissions are enforced. POST actions require native CSRF tokens. Allocation transactions retain target locks, immutable snapshots, source-row limits, capacity checks and idempotency keys.
 
 ## Validation
 

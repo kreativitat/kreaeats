@@ -72,7 +72,7 @@ class modKreaEats extends DolibarrModules
 
     public function init($options = '')
     {
-        if ($this->_load_tables('/kreaeats/sql/') < 0) {
+        if ($this->_load_tables('/kreaeats/sql/') <= 0) {
             return -1;
         }
         require_once __DIR__.'/../../class/kreaeatsupgrade.class.php';

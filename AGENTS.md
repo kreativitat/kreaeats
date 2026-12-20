@@ -18,3 +18,5 @@
 - Work on verified GitHub `main`; stage only task-related changes. Track sanitized maintainer instructions, changelog and reproducibility documentation. Preserve existing GPL-3.0-or-later licensing and upstream notices.
 
 - Candidate discovery must never lock invoice ranges. Lock only exact selected targets and POS timestamps during allocation, preserving snapshot/capacity checks. See docs/invoice-import-locks.md and the two-connection lock regression.
+
+- [KreaMCP API](docs/KREAMCP.md) uses exact active settlement/source identities. Load the dispute table before imports. Preserve its append-only history and report protection. No provider submission, raw reports or signed URLs. The guarded database suite includes `tests/orders.php`.

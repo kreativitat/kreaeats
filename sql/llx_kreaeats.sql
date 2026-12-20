@@ -85,3 +85,19 @@ CREATE TABLE IF NOT EXISTS llx_kreaeats_audit (
  KEY idx_ke_audit (entity, fk_settlement),
  FOREIGN KEY (fk_settlement,entity) REFERENCES llx_kreaeats_settlement (rowid,entity)
 ) ENGINE=innodb;
+
+CREATE TABLE IF NOT EXISTS llx_kreaeats_dispute (
+ rowid integer AUTO_INCREMENT PRIMARY KEY,
+ entity integer NOT NULL,
+ fk_settlement integer NOT NULL,
+ source_row integer NOT NULL,
+ revision integer NOT NULL,
+ dispute_status varchar(16) NOT NULL,
+ note varchar(1000),
+ contested_at datetime,
+ external_dispute_id varchar(190),
+ fk_user_author integer NOT NULL,
+ recorded_utc datetime NOT NULL,
+ UNIQUE KEY uk_ke_dispute_revision (entity,fk_settlement,source_row,revision),
+ FOREIGN KEY (fk_settlement,entity) REFERENCES llx_kreaeats_settlement (rowid,entity)
+) ENGINE=innodb;

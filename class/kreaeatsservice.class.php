@@ -235,7 +235,8 @@ class KreaEatsService
                 }
                 $links = $this->rows('SELECT l.rowid FROM '.MAIN_DB_PREFIX.'kreaeats_link l JOIN '.MAIN_DB_PREFIX.'kreaeats_settlement s ON s.rowid=l.fk_settlement AND s.entity=l.entity WHERE l.entity='.$this->entity.' AND s.fk_batch='.(int) $old['rowid'].' AND l.active=1 FOR UPDATE');
                 $notes = $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement WHERE entity='.$this->entity.' AND fk_batch='.(int) $old['rowid']." AND COALESCE(review_note,'')<>'' FOR UPDATE");
-                if ($links || $notes) { throw new RuntimeException('KreaEatsReviewedPeriod'); }
+                $disputes = $this->rows('SELECT d.rowid FROM '.MAIN_DB_PREFIX.'kreaeats_dispute d JOIN '.MAIN_DB_PREFIX.'kreaeats_settlement s ON s.rowid=d.fk_settlement AND s.entity=d.entity WHERE d.entity='.$this->entity.' AND s.fk_batch='.(int) $old['rowid'].' LIMIT 1 FOR UPDATE');
+                if ($links || $notes || $disputes) { throw new RuntimeException('KreaEatsReviewedPeriod'); }
             }
             $oldIds = array_map('intval', array_column($overlap, 'rowid'));
             foreach ($groups as $group) {
@@ -244,7 +245,9 @@ class KreaEatsService
                 foreach ($fragments as $fragment) {
                     // Disjoint exports may split one payout. Keep both source batches
                     // and original sale links; never change a reviewed/settled payout.
-                    if (!isset($mapping['profile']) || !empty($fragment['review_note']) || $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $fragment['rowid']." AND kind IN ('fee','bank') FOR UPDATE")) {
+                    if (!isset($mapping['profile']) || !empty($fragment['review_note'])
+                        || $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_dispute WHERE entity='.$this->entity.' AND fk_settlement='.(int) $fragment['rowid'].' LIMIT 1 FOR UPDATE')
+                        || $this->rows('SELECT rowid FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $fragment['rowid']." AND kind IN ('fee','bank') FOR UPDATE")) {
                         throw new RuntimeException('KreaEatsPayoutAlreadyImported');
                     }
                     KreaEatsPayment::assertContinuation($group['rows'], json_decode($fragment['evidence_json'], true, 512, JSON_THROW_ON_ERROR));
@@ -271,7 +274,8 @@ class KreaEatsService
     {
         $this->permit('import');
         $this->store($storeId);
-        return $this->rows('SELECT b.rowid,b.date_start,b.date_end,EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s WHERE s.entity=b.entity AND s.fk_batch=b.rowid AND (COALESCE(s.review_note,\'\')<>\'\' OR EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.active=1))) as protected FROM '.MAIN_DB_PREFIX.'kreaeats_batch b WHERE b.entity='.$this->entity.' AND b.fk_store='.(int) $storeId.' AND b.superseded_by=0 ORDER BY b.date_start,b.rowid');
+        return $this->rows('SELECT b.rowid,b.date_start,b.date_end,EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s WHERE s.entity=b.entity AND s.fk_batch=b.rowid AND (COALESCE(s.review_note,\'\')<>\'\' OR EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'kreaeats_link l WHERE l.entity=s.entity AND l.fk_settlement=s.rowid AND l.active=1)'
+            .' OR EXISTS (SELECT 1 FROM '.MAIN_DB_PREFIX.'kreaeats_dispute d WHERE d.entity=s.entity AND d.fk_settlement=s.rowid))) as protected FROM '.MAIN_DB_PREFIX.'kreaeats_batch b WHERE b.entity='.$this->entity.' AND b.fk_store='.(int) $storeId.' AND b.superseded_by=0 ORDER BY b.date_start,b.rowid');
     }
 
     public function settlements($storeId = 0, $offset = 0, $start = '', $end = '', $sort = 'date', $direction = 'desc')
@@ -595,6 +599,39 @@ class KreaEatsService
         return $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' AND active=1 ORDER BY rowid');
     }
 
+    private function linkStatus(array $link, array $store)
+    {
+        $linkStale = false;
+        $visible = false;
+        try {
+            $current = $this->candidates($link['kind'], $store, '', $link['fk_target']);
+            $visible = !empty($current);
+            $snapshot = json_decode($link['snapshot_json'], true);
+            $matching = $snapshot['_matching'] ?? null;
+            unset($snapshot['_matching']);
+            if ($matching !== null && ($this->saleTimes(array((int) $link['fk_target']))[$link['fk_target']] ?? '') !== $matching['sale_time']) { $linkStale = true; }
+            if (!$current || $snapshot !== $current[0]) {
+                $linkStale = true;
+            }
+        } catch (RuntimeException $e) {
+            $linkStale = true;
+        }
+        return array('visible'=>$visible, 'stale'=>$linkStale);
+    }
+
+    /** Recheck just this order's native invoice snapshots, independent of other payout allocations. */
+    public function orderSaleLinks(int $settlementId, int $sourceRow): array
+    {
+        if ($sourceRow < 1) { throw new RuntimeException('KreaEatsNotFound'); }
+        $this->nativePermission('sale');
+        $store = $this->store($this->settlement($settlementId)['fk_store']);
+        $links = $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity
+            .' AND fk_settlement='.$settlementId.' AND source_row='.$sourceRow." AND kind='sale' AND active=1 ORDER BY rowid");
+        foreach ($links as &$link) { $link['_status'] = $this->linkStatus($link, $store); }
+        unset($link);
+        return $links;
+    }
+
     public function summary(array $settlement)
     {
         $store = $this->store($settlement['fk_store']);
@@ -602,24 +639,10 @@ class KreaEatsService
         $stale = false;
         $linkStatus = array();
         foreach ($this->links($settlement['rowid']) as $link) {
-            $linkStale = false;
-            $visible = false;
             $allocated[$link['kind']] += (int) $link['amount'];
-            try {
-                $current = $this->candidates($link['kind'], $store, '', $link['fk_target']);
-                $visible = !empty($current);
-                $snapshot = json_decode($link['snapshot_json'], true);
-                $matching = $snapshot['_matching'] ?? null;
-                unset($snapshot['_matching']);
-                if ($matching !== null && ($this->saleTimes(array((int) $link['fk_target']))[$link['fk_target']] ?? '') !== $matching['sale_time']) { $linkStale = true; }
-                if (!$current || $snapshot !== $current[0]) {
-                    $linkStale = true;
-                }
-            } catch (RuntimeException $e) {
-                $linkStale = true;
-            }
-            $stale = $stale || $linkStale;
-            $linkStatus[(int) $link['rowid']] = array('visible'=>$visible, 'stale'=>$linkStale);
+            $status = $this->linkStatus($link, $store);
+            $stale = $stale || $status['stale'];
+            $linkStatus[(int) $link['rowid']] = $status;
         }
         return array('allocated' => $allocated, 'state' => KreaEatsReport::status($settlement, $allocated, $stale), 'link_status'=>$linkStatus);
     }

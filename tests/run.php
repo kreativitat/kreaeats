@@ -85,7 +85,7 @@ try {
         preg_match('/CREATE TABLE IF NOT EXISTS ([a-z0-9_]+)/',$query,$match);
         $created[]=$match[1]; sql($query); sql($query);
     }
-    check(count($created)===5,'Migration idempotence');
+    check(count($created)===6,'Migration idempotence');
     foreach (array('facture','facture_fourn') as $table) {
         $name=MAIN_DB_PREFIX.$table; $created[]=$name;
         sql('CREATE TABLE '.$name.' (rowid int PRIMARY KEY,entity int,ref varchar(64),ref_client varchar(64),ref_supplier varchar(64),total_ttc decimal(24,8),datef date,fk_soc int,fk_statut int,type int,multicurrency_code varchar(3)) ENGINE=InnoDB');
@@ -540,6 +540,7 @@ try {
     $entries = json_decode($service->settlement($payoutId)['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
     check(array_column($entries, 'raw') === $financing['rows'] && array_column($entries, 'source_row') === range(1, 201), 'Financing evidence retains raw values and positions');
     check($service->provenance($payoutId)['source_hash'] === $financing['hash'], 'Financing report retains its source hash');
+    require __DIR__.'/orders.php';
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();
