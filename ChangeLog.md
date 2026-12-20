@@ -1,4 +1,4 @@
-## Unreleased
+## [1.21.0] - 2026-12-20
 
 ### Added
 - Expose current-company sales, refunds, independent adjustments and scoped invoice lines through the protected KreaEats API. Track reviewed dispute revisions locally and preserve their source reports. Load the new dispute table before resuming imports. See [the KreaMCP contract](docs/KREAMCP.md).

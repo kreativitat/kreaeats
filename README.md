@@ -1,6 +1,6 @@
 # KreaEats
 
-A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.20.0**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.
+A current-company Uber Eats reconciliation workspace under **Billing → KreaEats**, in the **Kreativität Works** module family (ID 156570). Version **1.21.0**, PHP 8.1+, Dolibarr 23+; tested with Dolibarr 24.
 
 ## Daily use
 
