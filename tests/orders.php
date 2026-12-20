@@ -89,6 +89,8 @@ $service->allocate((int) $saleId,'sale',910,1520,'Exact API invoice',$hash('sale
 $detail = $api->sale($saleId)['sale'];
 check($detail['invoices'][0]['ref']==='API-SALE' && $detail['product_lines'][0]['ref']==='P-910'
     && $api->sale($refundId)['sale']['product_lines']===$detail['product_lines'], 'Matched invoice and lines via exact sale and refund');
+$apiUser->denied = array('banque.lire');
+check($api->sale($saleId)['sale'] === $detail && $api->sale($refundId)['sale']['product_lines'] === $detail['product_lines'], 'Sales and refunds require invoice rights independently of bank access');
 $apiUser->denied = array('produit.lire');
 check($api->sale($saleId)['sale']['product_lines']===null, 'Product permission required for lines');
 $apiUser->denied = array('societe.client.voir');

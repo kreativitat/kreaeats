@@ -74,6 +74,7 @@ class KreaEatsWorkspace
                 $dates = array_filter(array_column($evidence, 'payout_date'));
                 print '<tr><td><a class="ke-period-link" href="'.kreaeatsUrl(array('id'=>$s['rowid'])).'">'.KreaEatsView::movementPeriod($row).'</a><span class="ke-sub">'.kreaeatsEscape($row['label']).' · '.count($evidence).' '.kreaeatsText('KreaEatsReportLines').'</span></td><td class="ke-number"><strong>'.kreaeatsMoney($s['net']).'</strong><span class="ke-sub">'.($dates ? kreaeatsText('KreaEatsPayoutDate').' '.kreaeatsEscape(date('d/m/Y', strtotime(max($dates)))) : kreaeatsText('KreaEatsNotSettledYet')).'</span></td><td><div class="ke-checklist">';
                 foreach (array('sale'=>(int) $s['gross'], 'fee'=>-(int) $s['fees'], 'bank'=>(int) $s['net']) as $kind=>$amount) {
+                    if ($kind === 'bank' && !$this->user->hasRight('banque', 'lire')) { continue; }
                     $done = $amount === $summary['allocated'][$kind] && !in_array($summary['state'], array('stale','investigate'), true);
                     print '<span class="'.($done ? 'ke-good' : 'ke-muted').'">'.($done ? '&#10003; ' : '&#9675; ').kreaeatsText('KreaEatsShort'.ucfirst($kind)).'</span>';
                 }
@@ -147,6 +148,7 @@ class KreaEatsWorkspace
 
     private function automaticBankForm($id, $start, $end, array $plan = array())
     {
+        if (!$this->user->hasRight('banque', 'lire')) { return; }
         print '<section class="ke-panel"><h2>'.kreaeatsText('KreaEatsBankAutoTitle').'</h2><p class="ke-muted">'.kreaeatsText('KreaEatsBankAutoHelp').'</p>';
         if ($id) { print '<p class="ke-notice">'.kreaeatsText('KreaEatsBankAuto'.ucfirst($plan['state'])).'</p>'; }
         if ($this->user->hasRight('kreaeats', 'reconcile')) {
@@ -243,16 +245,17 @@ class KreaEatsWorkspace
         if ($selected) { $kind = 'sale'; } else { $sourceRow = 0; }
         print '<section class="ke-match-cards">';
         foreach (array('sale'=>(int) $s['gross'], 'fee'=>-(int) $s['fees'], 'bank'=>(int) $s['net']) as $type=>$expected) {
+            if ($type === 'bank' && !$this->user->hasRight('banque', 'lire')) { continue; }
             $matched = $summary['allocated'][$type];
             $remaining = $expected - $matched;
             print '<a class="ke-match-card'.($showMatching && $type === $kind ? ' is-selected' : '').'" href="'.kreaeatsUrl(array('id'=>$id, 'kind'=>$type)).'#matches"><span>'.kreaeatsText('KreaEatsMatch'.ucfirst($type)).'</span><strong>'.kreaeatsMoney($matched).' <small>/ '.kreaeatsMoney($expected).'</small></strong><div class="ke-meter"><span style="width:'.($expected > 0 ? min(100, max(0, (int) ($matched * 100 / $expected))) : 0).'%"></span></div><small>'.kreaeatsText($remaining ? 'KreaEatsRemaining' : 'KreaEatsComplete').($remaining ? ' '.kreaeatsMoney($remaining) : '').'</small></a>';
         }
         print '</section>';
-        if ($canEdit && $showMatching) { $this->matching($s, $store, $period, $summary, $kind, $selected, $autoPlan[$sourceRow] ?? array()); }
+        if ($canEdit && $showMatching && ($kind !== 'bank' || $this->user->hasRight('banque', 'lire'))) { $this->matching($s, $store, $period, $summary, $kind, $selected, $autoPlan[$sourceRow] ?? array()); }
         $this->orders($s, $rows, $canEdit, $autoPlan, $summary, $costs);
         print '<details class="ke-tools" id="automation"><summary>'.kreaeatsText('KreaEatsReconciliationTools').'</summary>';
         if ($canEdit) { $this->automaticSalesForm($id, '', '', $autoPlan); }
-        if (!$archived) { $this->automaticBankForm($id, '', '', $this->service->automaticBankPlan($id)); }
+        if (!$archived && $this->user->hasRight('banque', 'lire')) { $this->automaticBankForm($id, '', '', $this->service->automaticBankPlan($id)); }
         print KreaEatsView::statusHelp();
         $this->profitability($economics);
         $this->breakdown($rows);
@@ -394,7 +397,7 @@ class KreaEatsWorkspace
             print '<div class="ke-linked-document">';
             print $link['_status']['visible'] ? $this->targetLink($link['kind'], $link['fk_target'], $snapshot['ref']) : kreaeatsText('KreaEatsTargetUnavailable');
             print '<span class="ke-sub">'.kreaeatsText('KreaEatsKind'.ucfirst($link['kind'])).' · '.kreaeatsMoney($link['amount']).'</span>';
-            if ($canEdit) {
+            if ($canEdit && ($link['kind'] !== 'bank' || $this->user->hasRight('banque', 'lire'))) {
                 print '<details><summary>'.kreaeatsText('KreaEatsUnlink').'</summary><form method="post" class="ke-inline">';
                 kreaeatsPostFields('unlink', $id);
                 print '<input type="hidden" name="link" value="'.(int) $link['rowid'].'"><input name="reason" required minlength="5" maxlength="1000" placeholder="'.kreaeatsText('KreaEatsReason').'" aria-label="'.kreaeatsText('KreaEatsReason').'"><button>'.kreaeatsText('KreaEatsUnlink').'</button></form></details>';
@@ -407,6 +410,9 @@ class KreaEatsWorkspace
     {
         $reverse = $this->service->unmatchedUberSales($s['rowid']);
         $entries = KreaEatsLedger::rows($s, $rows, $this->service->links($s['rowid']), $summary['link_status'] ?? array(), $autoPlan, $reverse['rows']);
+        if (!$this->user->hasRight('banque', 'lire')) {
+            $entries = array_filter($entries, static fn($entry) => $entry['kind'] !== 'bank');
+        }
         $sort = $this->sortOptions('row', array('priority','ref','date','gross','fees','net'), 'priority');
         $entries = KreaEatsLedger::sort($entries, $sort[0], $sort[1]);
         $page = max(0, GETPOSTINT('rowpage'));

@@ -7,7 +7,7 @@
  */
 require dirname(__DIR__).'/lib/bootstrap.php';
 require_once DOL_DOCUMENT_ROOT.'/core/class/html.form.class.php';
-if (!$user->admin) {
+if (!$user->admin || !$user->hasRight('banque', 'lire')) {
     accessforbidden();
 }
 $form = new Form($db);

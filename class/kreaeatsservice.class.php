@@ -29,7 +29,8 @@ class KreaEatsService
         $this->user = $user;
         $this->entity = (int) $entity;
         $this->permit('read');
-        foreach (array('sale', 'fee', 'bank') as $kind) {
+        // Invoice dashboards require invoice access; bank access is checked per operation.
+        foreach (array('sale', 'fee') as $kind) {
             $this->nativePermission($kind);
         }
     }
@@ -167,6 +168,7 @@ class KreaEatsService
     /** Account::fetch() does not expose entity in Dolibarr 24; validate ownership explicitly. */
     public function receivingAccount($id)
     {
+        $this->nativePermission('bank');
         $rows = $this->rows('SELECT rowid,entity,currency_code FROM '.MAIN_DB_PREFIX.'bank_account WHERE rowid='.(int) $id.' AND entity='.$this->entity." AND currency_code='EUR'");
         if (!$rows) {
             throw new RuntimeException('KreaEatsInvalidStore');
@@ -595,8 +597,14 @@ class KreaEatsService
 
     public function links($id)
     {
+        return $this->activeLinks($id, $this->user->hasRight('banque', 'lire'));
+    }
+
+    private function activeLinks($id, $includeBank)
+    {
         $this->settlement($id);
-        return $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' AND active=1 ORDER BY rowid');
+        return $this->rows('SELECT * FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' AND active=1'
+            .($includeBank ? '' : " AND kind IN ('sale','fee')").' ORDER BY rowid');
     }
 
     private function linkStatus(array $link, array $store)
@@ -638,7 +646,8 @@ class KreaEatsService
         $allocated = array('sale' => 0, 'fee' => 0, 'bank' => 0);
         $stale = false;
         $linkStatus = array();
-        foreach ($this->links($settlement['rowid']) as $link) {
+        // Keep the stale-evidence guard even when a receipt is hidden from the operator.
+        foreach ($this->activeLinks($settlement['rowid'], true) as $link) {
             $allocated[$link['kind']] += (int) $link['amount'];
             $status = $this->linkStatus($link, $store);
             $stale = $stale || $status['stale'];
@@ -650,6 +659,7 @@ class KreaEatsService
     public function allocate($id, $kind, $targetId, $amount, $reason, $expectedHash, $sourceRow = 0, $requestKey = '')
     {
         $this->permit('reconcile');
+        $this->nativePermission($kind);
         if (!preg_match('/^[a-f0-9]{32}$/D', $requestKey) || !in_array($kind, array('sale', 'fee', 'bank'), true) || $amount <= 0 || strlen(trim($reason)) < 5 || strlen($reason) > 1000) {
             throw new RuntimeException('KreaEatsInvalidAllocation');
         }
@@ -832,6 +842,7 @@ class KreaEatsService
     /** Read-only plan, independent of DoliZSynch sales properties. */
     public function automaticBankPlan($id, $lock = false)
     {
+        $this->nativePermission('bank');
         $s = $this->settlement($id, $lock);
         $store = $this->store($s['fk_store']);
         if ((int) $this->provenance($id)['superseded_by']) { throw new RuntimeException('KreaEatsArchivedReport'); }
@@ -876,6 +887,7 @@ class KreaEatsService
 
     public function automaticBankPeriod($start, $end)
     {
+        $this->nativePermission('bank');
         $this->permit('reconcile');
         KreaEatsReport::date($start); KreaEatsReport::date($end);
         return $this->runAutomaticBank($this->periodSettlements(0, $start, $end));
@@ -883,7 +895,9 @@ class KreaEatsService
 
     public function automaticBankBatch($batchId)
     {
-        if (!$this->user->hasRight('kreaeats', 'reconcile')) { return array('matched'=>0, 'failed'=>0, 'skipped'=>true); }
+        if (!$this->user->hasRight('kreaeats', 'reconcile') || !$this->user->hasRight('banque', 'lire')) {
+            return array('matched'=>0, 'failed'=>0, 'skipped'=>true);
+        }
         $rows = $this->rows('SELECT s.rowid FROM '.MAIN_DB_PREFIX.'kreaeats_settlement s JOIN '.MAIN_DB_PREFIX.'kreaeats_batch b ON b.rowid=s.fk_batch AND b.entity=s.entity WHERE s.entity='.$this->entity.' AND s.fk_batch='.(int) $batchId.' AND b.superseded_by=0 ORDER BY s.rowid');
         return $this->runAutomaticBank($rows);
     }
@@ -974,6 +988,9 @@ class KreaEatsService
         }
         $this->transaction(function () use ($id, $linkId, $reason) {
             $this->settlement($id, true);
+            $links = $this->rows('SELECT kind FROM '.MAIN_DB_PREFIX.'kreaeats_link WHERE rowid='.(int) $linkId.' AND fk_settlement='.(int) $id.' AND entity='.$this->entity.' AND active=1 FOR UPDATE');
+            if (!$links) { throw new RuntimeException('KreaEatsNotFound'); }
+            $this->nativePermission($links[0]['kind']);
             $this->q('UPDATE '.MAIN_DB_PREFIX.'kreaeats_link SET active=0 WHERE rowid='.(int) $linkId.' AND fk_settlement='.(int) $id.' AND entity='.$this->entity.' AND active=1');
             $this->audit($id, 'unlink', '#'.(int) $linkId.': '.$reason);
         });
@@ -982,7 +999,16 @@ class KreaEatsService
     public function history($id)
     {
         $this->settlement($id);
-        return $this->rows('SELECT event,detail,datec,fk_user_author FROM '.MAIN_DB_PREFIX.'kreaeats_audit WHERE entity='.$this->entity.' AND fk_settlement='.(int) $id.' ORDER BY rowid DESC'.$this->db->plimit(100));
+        $sql = 'SELECT a.event,a.detail,a.datec,a.fk_user_author FROM '.MAIN_DB_PREFIX.'kreaeats_audit a'
+            .' WHERE a.entity='.$this->entity.' AND a.fk_settlement='.(int) $id;
+        if (!$this->user->hasRight('banque', 'lire')) {
+            // Legacy allocation events start with the kind. Unlinks reference the retained link ID.
+            $sql .= " AND (a.event<>'allocate' OR a.detail LIKE 'sale #%' OR a.detail LIKE 'fee #%')"
+                ." AND (a.event<>'unlink' OR EXISTS (SELECT 1 FROM ".MAIN_DB_PREFIX."kreaeats_link l"
+                ." WHERE l.entity=a.entity AND l.fk_settlement=a.fk_settlement AND l.kind IN ('sale','fee')"
+                ." AND a.detail LIKE CONCAT('#',l.rowid,':%')))";
+        }
+        return $this->rows($sql.' ORDER BY a.rowid DESC'.$this->db->plimit(100));
     }
 
     public function provenance($id)

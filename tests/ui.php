@@ -30,8 +30,9 @@ class UiTranslations {
 }
 class UiUser {
     public $canImport = true;
+    public $canBank = true;
     public $canReconcile = true;
-    public function hasRight($module, $permission) { return ($permission !== 'import' || $this->canImport) && ($permission !== 'reconcile' || $this->canReconcile); }
+    public function hasRight($module, $permission) { return ($module !== 'banque' || $this->canBank) && ($permission !== 'import' || $this->canImport) && ($permission !== 'reconcile' || $this->canReconcile); }
 }
 class UiService {
     public $restaurants = array(array('rowid'=>7, 'label'=>'Example restaurant', 'entity'=>42, 'store_uuid'=>'demo'));
@@ -103,6 +104,7 @@ function renderPage($page) {
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_SERVER['PHP_SELF'] = '/custom/kreaeats/'.$page;
     $source = file_get_contents(dirname(__DIR__).'/'.$page);
+    $source = str_replace("__DIR__.'/js/import.js'", var_export(dirname(__DIR__).'/js/import.js', true), $source);
     $source = str_replace(array("require __DIR__.'/lib/bootstrap.php';", "require_once __DIR__.'/class/kreaeatsview.class.php';", "require_once __DIR__.'/class/kreaeatsworkspace.class.php';", "require_once __DIR__.'/class/kreaeatssync.class.php';"), '', $source);
     ob_start();
     eval('?>'.$source);
@@ -239,4 +241,14 @@ verifyUi(str_contains($lossHtml,'-2,00 €') && str_contains($lossHtml,'-10,00 %
 $economics['costs']=array('state'=>'available','profit'=>1000,'rate'=>8097,'calculated'=>0,'matched'=>1,'total'=>2,'known_cost'=>235,'partial'=>true);
 ob_start(); KreaEatsDashboardView::render($economics,$service->salesAnalytics('2026-09-01','2026-09-30'),array()); $partialHtml=ob_get_clean();
 verifyUi(str_contains($partialHtml,'10,00 €') && str_contains($partialHtml,'12,35 € − 2,35 €') && str_contains($partialHtml,'Estimate with incomplete costs'),'Dashboard shows payout minus available costs even when cost coverage is incomplete');
-echo "56 UI checks passed using rendered page controllers.\n";
+$user->canBank = false;
+$_GET = array('view'=>'overview');
+$restrictedOverview = renderPage('kreaeatsindex.php');
+verifyUi(str_contains($restrictedOverview, 'id="business"') && !str_contains($restrictedOverview, 'value="autobank"'), 'Overview works and hides bank automation without bank permission');
+$_GET = array('view'=>'settlement', 'id'=>1, 'kind'=>'bank');
+$restrictedDetail = renderPage('kreaeatsindex.php');
+verifyUi(str_contains($restrictedDetail, 'id="orders"') && !str_contains($restrictedDetail, 'id="matches"') && !str_contains($restrictedDetail, 'value="autobank"'), 'Direct bank search cannot expose bank controls in payout detail');
+$user->canBank = true;
+verifyUi(!str_contains($restrictedDetail, 'Associate bank receipt') && !str_contains($restrictedDetail, '<strong>Bank receipt</strong>'), 'No bank ledger entry or matching link without bank rights');
+verifyUi(str_contains(renderPage('kreaeatsindex.php'), 'Associate bank receipt'), 'Bank ledger action remains available to permitted reconcilers');
+echo "60 UI checks passed using rendered page controllers.\n";

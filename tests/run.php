@@ -187,6 +187,27 @@ try {
     check($service->summary($service->settlement($id))['state']==='review','Unlink reopens evidence');
     $service->review($id,'Reviewed supporting adjustment document');
     check(count($service->history($id))===6,'Append-only event history');
+    $noBank = new TestUser(); $noBank->denied = array('banque.lire');
+    $noBankService = new KreaEatsService($db, $noBank, 42);
+    check(count($noBankService->settlements()) === 1, 'Invoice user can read Uber evidence without bank permission');
+    check($noBankService->dashboard('2026-09-01', '2026-09-07')['gross'] === 15000, 'Dashboard remains available without bank permission');
+    rejects(fn()=>$noBankService->receivingAccount(7), 'KreaEatsForbidden');
+    check(array_column($noBankService->links($id), 'kind') === array('sale','fee'), 'Only visible invoice links are returned');
+    $invoiceHistory = $noBankService->history($id);
+    check(count($invoiceHistory) === 5 && !str_contains(json_encode($invoiceHistory), 'Payout reference confirmed'), 'Keep invoice unlink history without receipt details');
+    check($noBankService->automaticBankBatch($service->settlement($id)['fk_batch']) === array('matched'=>0,'failed'=>0,'skipped'=>true), 'Skip bank matching after import without bank rights');
+    rejects(fn()=>$noBankService->candidates('bank', $store), 'KreaEatsForbidden');
+    rejects(fn()=>$noBankService->automaticBankPlan($id), 'KreaEatsForbidden');
+    rejects(fn()=>$noBankService->automaticBank($id), 'KreaEatsForbidden');
+    rejects(fn()=>$noBankService->automaticBankPeriod('2026-09-01', '2026-09-07'), 'KreaEatsForbidden');
+    rejects(fn()=>$noBankService->allocate($id, 'bank', 31, 1, 'Denied bank operation', '', 0, bin2hex(random_bytes(16))), 'KreaEatsForbidden');
+    foreach ($service->links($id) as $bankLink) {
+        if ($bankLink['kind'] === 'bank') {
+            rejects(fn()=>$noBankService->unlink($id, $bankLink['rowid'], 'Denied bank removal'), 'KreaEatsForbidden');
+        }
+    }
+    $noBank->denied[] = 'kreaeats.read';
+    rejects(fn()=>new KreaEatsService($db, $noBank, 42), 'KreaEatsForbidden');
     $restricted=new TestUser(); $restricted->denied=array('kreaeats.reconcile');
     $restrictedService=new KreaEatsService($db,$restricted,42);
     rejects(fn()=>$restrictedService->allocate($id,'sale',11,1,'Denied operation',$hash('sale',11),0,bin2hex(random_bytes(16))),'KreaEatsForbidden');
@@ -352,6 +373,9 @@ try {
     rejects(fn()=>$service->automaticBank($bankId),'KreaEatsAutoStale');
     sql("UPDATE ".MAIN_DB_PREFIX."bank SET amount=12.35 WHERE rowid=404");
     $bankLink=$service->links($bankId)[0];$service->unlink($bankId,$bankLink['rowid'],'Removed after receipt review');
+    $invoiceUser = new TestUser();
+    $invoiceUser->denied = array('banque.lire');
+    check((new KreaEatsService($db,$invoiceUser,42))->history($bankId) === array() && count($service->history($bankId)) === 2, 'Bank allocation and removal remain visible only with bank permission');
     check($service->automaticBank($bankId)===0 && $service->automaticBankPlan($bankId)['state']==='manual','Removed bank associations stay removed');
     $sourceEnabled=true;
     $approxSource=$new;$approxSource['meta']['id']='approximate-sales';$approxSource['meta']['start_date']='2027-05-01';$approxSource['meta']['end_date']='2027-05-07';$approxSource['rows']=array();

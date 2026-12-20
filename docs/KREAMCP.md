@@ -5,7 +5,7 @@ The protected Dolibarr REST class is `KreaEatsApi` in
 Use the authenticated company's `DOLAPIENTITY` context. Every route requires
 an active internal user, an enabled KreaEats module, EUR, `kreaeats.read` and
 the existing `KreaEatsService` native read checks (customer and supplier
-invoices and, where required by the installed service, bank access). Both
+invoices). Bank access is checked separately for receipt operations. Both
 dispute preview and confirmation also require `kreaeats.reconcile`.
 No connector credential or signed report link belongs in a request or result.
 
@@ -104,14 +104,29 @@ The guarded `KREAEATS_TEST_LOCAL=1 php tests/run.php` suite loads
 `tests/orders.php` in the same disposable database and uses the installed
 Dolibarr and Restler classes. Never run this suite with business data.
 
+## Bank permissions in 1.21.1
+
+The release includes the per-operation bank permission policy previously
+installed in production. No local patch is needed. A user with invoice access
+and the native KreaEats rights can inspect orders and refunds without
+`banque.lire`. Bank setup, receipt matching, linked receipt snapshots and
+receipt audit details require that right. Imports skip unauthorized bank
+matching. Existing links remain stored for reconciliation checks.
+
+This patch requires no schema or MCP update. The protected pre-patch
+directory is `/path/to/backups/kreaeats-20261220-1211`. For rollback check
+for later revisions, verify the snapshots with `sha256sum -c backups.sha256`
+and run `python3 install.py rollback` there. Preserve the live dispute table
+and journal. Reverting the patch restores earlier receipt visibility.
+
 ## Production upgrade on 2026-12-20
 
 KreaEats **1.21.0** was deployed to Dolibarr 24.0.3 with PHP 8.1
 using release revision `96e98cae805ef7b5cda97cfa78357fb24e2cf3a5`.
 The previous 1.19.8 installation already enforced bank permissions per
 operation. The service delta from `9d05d7f` to the release was applied to
-that installed service. The existing workspace was left in place. Preserve
-this difference during subsequent deployments. The deployed service SHA-256
+that installed service. The existing workspace was left in place. For
+this original 1.21.0 deployment the service SHA-256
 is `768a1989bd5b6091099560ad90b9ec49980aec85ec9da01dcffc95474ac681f1`.
 The seven remaining installed files match the release verbatim.
 

@@ -1,3 +1,8 @@
+## [1.21.1] - 2026-12-20
+
+### Fixed
+- Keep the existing invoice-only production access to sales and refunds reproducible on a fresh install. Enforce bank access for receipt actions, links, history and account setup. Skip bank matching for imports without bank rights. Keep prior evidence and stale-target protection intact.
+
 ## [1.21.0] - 2026-12-20
 
 ### Added
