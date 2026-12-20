@@ -514,6 +514,32 @@ try {
     check($capacityPlan[1]['state']==='capacity' && $capacityPlan[2]['state']==='refund','Refund-netted payout caps remain visible in the read-only sales plan');
     check($service->automaticSales($capacityId)===0 && !$service->links($capacityId) && !$service->history($capacityId),'Over-capacity sales plans do not choose arbitrary partial matches or create failed bulk writes');
     rejects(fn()=>$service->allocate($capacityId,'sale',820,5000,'Protected payout capacity',$hash('sale',820),1,bin2hex(random_bytes(16))),'KreaEatsOverAllocated');
+
+    // A financing value late in the export must reject the entire batch before any evidence is saved.
+    $financing = $source;
+    $financing['meta'] = array_replace($source['meta'], array('id'=>'financing', 'start_date'=>'2028-05-01', 'end_date'=>'2028-05-28'));
+    $financing['rows'] = array();
+    $payment = array_replace(paymentFixture($uuid), array('Order Date'=>'5/2/28', 'Payout Date'=>'5/9/28', 'Payout reference ID'=>'FINANCING-TEST', 'Financing Payments'=>'0.00'));
+    $financing['columns'] = array_keys($payment);
+    for ($i=1; $i<=201; $i++) {
+        $financing['rows'][] = array_replace($payment, array('Order ID'=>'ORDER-'.$i, 'Workflow ID'=>'workflow-'.$i));
+    }
+    $financing['rows'][200]['Financing Payments'] = '-0.01';
+    $financing['hash'] = hash('sha256', json_encode($financing['rows'], JSON_THROW_ON_ERROR));
+    $beforeBatches = $service->batches(1);
+    rejects(fn()=>$service->import(1, $financing, $profile), 'KreaEatsUnknownSchema');
+    check($service->batches(1) === $beforeBatches, 'Nonzero financing on the last row leaves no partial import');
+
+    $financing['rows'][200]['Financing Payments'] = '0';
+    $financing['hash'] = hash('sha256', json_encode($financing['rows'], JSON_THROW_ON_ERROR));
+    $financingBatch = $service->import(1, $financing, $profile);
+    check($service->import(1, $financing, $profile) === $financingBatch && count($service->batches(1)) === count($beforeBatches)+1, 'Zero financing retries reuse the batch');
+    $payouts = $service->settlements(1, 0, '2028-05-01', '2028-05-28');
+    check(count($payouts) === 1 && (int) $payouts[0]['net'] === 201*1235, 'Every movement contributes once to the payout');
+    $payoutId = $payouts[0]['rowid'];
+    $entries = json_decode($service->settlement($payoutId)['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
+    check(array_column($entries, 'raw') === $financing['rows'] && array_column($entries, 'source_row') === range(1, 201), 'Financing evidence retains raw values and positions');
+    check($service->provenance($payoutId)['source_hash'] === $financing['hash'], 'Financing report retains its source hash');
     echo "$checks checks passed, including real Dolibarr MySQLi/MariaDB integration.\n";
 } finally {
     $db->rollback();
