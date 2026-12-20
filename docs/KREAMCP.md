@@ -103,3 +103,42 @@ in a separate website.
 The guarded `KREAEATS_TEST_LOCAL=1 php tests/run.php` suite loads
 `tests/orders.php` in the same disposable database and uses the installed
 Dolibarr and Restler classes. Never run this suite with business data.
+
+## Production upgrade on 2026-12-20
+
+KreaEats **1.21.0** was deployed to Dolibarr 24.0.3 with PHP 8.1
+using release revision `96e98cae805ef7b5cda97cfa78357fb24e2cf3a5`.
+The previous 1.19.8 installation already enforced bank permissions per
+operation. The service delta from `9d05d7f` to the release was applied to
+that installed service. The existing workspace was left in place. Preserve
+this difference during subsequent deployments. The deployed service SHA-256
+is `768a1989bd5b6091099560ad90b9ec49980aec85ec9da01dcffc95474ac681f1`.
+The seven remaining installed files match the release verbatim.
+
+The importer was paused between cycles. After a private module archive
+and consistent five-table backup, only the new dispute DDL was run with the
+configured database prefix. Verified its composite foreign key, unique
+revision index and the original evidence checksums before resuming imports.
+No activation reset, new permission grant or financial operation was needed.
+
+All four configured companies returned sales, matched invoice detail
+and paginated results. Three had refunds available for state previews.
+The remaining company returned an empty refund list. Cross-company reads
+and previews returned 404, and adjustment-only movements were rejected.
+No dispute was persisted or submitted during these checks.
+
+Sales, refund and adjustment totals matched the original evidence. The
+first complete post-upgrade cycle finished in all four companies without
+failed or skipped matching steps, pending requests or outstanding reviews.
+Active reports covered the full period through 2026-12-13 without gaps,
+overlapping days or repeated nonempty sources. Empty reports can legitimately
+share a hash. Isolated MariaDB tests with the installed permission policy
+passed 260 integration checks and 16 two-connection locking checks.
+
+The protected ERP recovery directory is
+`/path/to/backups/kreaeats-20261220-96e98cae805e`. After rolling back KreaMCP
+and pausing imports, check for later changes and any new dispute revisions.
+From that directory, `sha256sum -c backups.sha256` checks the snapshots
+and `python3 install.py rollback` restores only the eight affected paths
+after checking the installed hashes. Keep the new table and all history.
+Do not resume an older importer on reports with dispute revisions.
